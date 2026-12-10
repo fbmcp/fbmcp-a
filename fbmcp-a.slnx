@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Fbmcp.Auth.Client/Fbmcp.Auth.Client.csproj" />
+    <Project Path="src/Fbmcp.Auth/Fbmcp.Auth.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Fbmcp.Auth.Tests/Fbmcp.Auth.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,63 @@
+# Copyright (c) 2026 Ioannis Brant-Ioannidis
+# SPDX-License-Identifier: MIT
+
+# Tests fbmcp-a and packages it for every platform (uploaded as dist-* artifacts). Pure .NET, so every platform is
+# published from one Linux runner. Every package is self-contained: no .NET is needed to run it.
+#
+# It runs only as the ci stage of release.yml, when a vX.Y.Z tag is pushed. Nothing else starts it.
+name: ci
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release version (X.Y.Z), used in the package names.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Test
+        run: dotnet test fbmcp-a.slnx -c Release
+      - name: Publish
+        env:
+          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
+          INTEGRITY_KEY_ID: ${{ secrets.INTEGRITY_KEY_ID }}
+          REQUIRE_INTEGRITY_KEY: 'true'
+        run: |
+          mkdir -p dist out
+          KEY_JSON="$(node scripts/harden.mjs --print-pubkey)"
+          INT_KID="$(node -e "console.log(JSON.parse(process.argv[1]).kid)" "$KEY_JSON")"
+          INT_PUB="$(node -e "console.log(JSON.parse(process.argv[1]).publicKeyHex)" "$KEY_JSON")"
+          for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
+            rid="${platform/macos/osx}"
+            rid="${rid/windows/win}"
+            name="fbmcp-a-$VERSION-$platform"
+            dotnet publish src/Fbmcp.Auth -c Release -r "$rid" --self-contained -p:Version="$VERSION" \
+              -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$INT_KID" -p:FbmcpIntegrityPublicKeyHex="$INT_PUB" \
+              -o "out/$name"
+            cp LICENSE docs/api/auth.openapi.json "out/$name/"
+            node scripts/harden.mjs --dir "out/$name" --product fbmcp-a --assembly Fbmcp.Auth.dll --version "$VERSION"
+            node scripts/verify-dist.mjs --dir "out/$name" --product fbmcp-a
+            if [ "$platform" = windows-x64 ]; then
+              (cd out && zip -qr "../dist/$name.zip" "$name")
+            else
+              tar -C out -czf "dist/$name.tar.gz" "$name"
+            fi
+          done
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist-all
+          path: dist/*
+          if-no-files-found: error

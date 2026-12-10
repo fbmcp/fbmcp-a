@@ -1,0 +1,75 @@
+# Copyright (c) 2026 Ioannis Brant-Ioannidis
+# SPDX-License-Identifier: MIT
+
+# The release pipeline, the same as in every fbmcp repository (the fbmcp-release skill in fbmcp-skills).
+# Pushing a tag vX.Y.Z is the only thing that starts it; nothing runs on branch pushes or pull requests.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: check
+        name: Check the tag matches the project version
+        run: |
+          project="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$project" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the project version '$project' in Directory.Build.props"
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [version, ci]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      REPO: ${{ github.event.repository.name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Check the package names
+        working-directory: dist
+        run: |
+          bad=0
+          for f in *; do
+            case "$f" in
+              *-"$VERSION"-*) ;;
+              *) echo "::error::$f does not follow <component>-$VERSION-<platform or name>.<ext>"; bad=1 ;;
+            esac
+          done
+          exit $bad
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > "$REPO-$VERSION-SHA256SUMS.txt"
+      - name: Release
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag

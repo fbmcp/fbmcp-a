@@ -1,0 +1,24 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Auth</RootNamespace>
+    <AssemblyName>Fbmcp.Auth.Client</AssemblyName>
+    <Description>The fbmcp modules' client of fbmcp-a: token checks, token exchange and user names.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Auth.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Api.IntegrationTests" />
+    <InternalsVisibleTo Include="Fbmcp.Api.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Query.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Admin.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Assist.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,19 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <Version>4.0.0</Version>
+    <Authors>Ioannis Brant-Ioannidis</Authors>
+    <Copyright>Copyright (c) 2026 Ioannis Brant-Ioannidis</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- .NET 10 servicing versions of the Microsoft packages. -->
+    <AspNetPatch>10.0.15</AspNetPatch>
+  </PropertyGroup>
+</Project>

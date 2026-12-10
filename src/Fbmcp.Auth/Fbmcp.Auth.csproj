@@ -1,0 +1,35 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Auth</RootNamespace>
+    <AssemblyName>Fbmcp.Auth</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <FbmcpIntegrityEnforce Condition="'$(FbmcpIntegrityEnforce)' == ''">false</FbmcpIntegrityEnforce>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(FbmcpIntegrityEnforce)' == 'true'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="FbmcpIntegrityEnforce" Value="$(FbmcpIntegrityEnforce)" />
+    <AssemblyMetadata Include="FbmcpIntegrityKeyId" Value="$(FbmcpIntegrityKeyId)" />
+    <AssemblyMetadata Include="FbmcpIntegrityPublicKeyHex" Value="$(FbmcpIntegrityPublicKeyHex)" />
+    <Compile Include="../../shared/StartupIntegrity.cs" Link="Integrity/StartupIntegrity.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="$(AspNetPatch)" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="$(AspNetPatch)" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="$(AspNetPatch)" />
+    <!-- IdentityModel resolves Microsoft.Bcl.Cryptography 10.0.2, which CVE-2026-128145 affects: keep it patched. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Auth.Client/Fbmcp.Auth.Client.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Auth.Tests" />
+  </ItemGroup>
+
+</Project>
