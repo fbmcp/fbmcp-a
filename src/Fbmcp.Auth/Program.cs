@@ -80,8 +80,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthPolicies.Admin, p => p.RequireRole(AuthRoles.Admin));
 
-// The portal calls /v1 from its own origin. Only /v1 allows CORS; /internal/v1 is server-to-server.
-string[] origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
+// The portals call /v1 from their own origins. Only /v1 allows CORS; /internal/v1 is server-to-server.
+// One entry may hold several origins separated by commas, so one setting (PORTAL_URLS) can list every portal.
+string[] origins =
+[
+    .. (builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
+        .SelectMany(o => (o ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        .Select(o => o.TrimEnd('/'))
+        .Distinct(StringComparer.OrdinalIgnoreCase),
+];
 s.AddCors(o => o.AddPolicy("portal", p => p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
 
 OpenApiSetup.Add(s);

@@ -108,4 +108,4 @@ daph, the MCP clients and the other services never get that secret.
 | `Keycloak:RolesClient`, `LegacyRolesClient` | The client whose roles are the fbmcp roles, and the one they came from. |
 | `Keycloak:RequireHttpsMetadata` | False only inside Docker, where Keycloak is plain HTTP behind the proxy. |
 | `Auth:ServiceSecret` | The secret the modules send on `/internal/v1` (`FBMCP_AUTH_SERVICE_SECRET`). |
-| `Cors:Origins` | The origins allowed to call `/v1` from a browser; the portal's URL (`DAPH_URL`). |
+| `Cors:Origins` | The origins allowed to call `/v1` from a browser: the portal's URL (`DAPH_URL`) and every other portal that shares this deployment (`PORTAL_URLS`). One entry may hold several origins separated by commas. |
