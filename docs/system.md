@@ -9,6 +9,7 @@ is described in daph's [system architecture](../../daph/docs/system.md). This pa
 | fbmcp-w | The agent. Runs workflows and talks to fbmcp-c. |
 | fbmcp-c | The server: agents, ingest, rows and summaries, and the portal's API. |
 | **fbmcp-a** | **This repository.** Keycloak: token checks, token exchange, users and roles. |
+| fbmcp-crud | CRUD APIs per vertical, such as the real-estate houses behind daph's My houses. |
 | daph | The portal. |
 | fbmcp-ai | fbmcp-assist, fbmcp-query, fbmcp-admin and the local MCP servers. |
 | fbmcp-l | License keys and issuing. |
@@ -24,6 +25,7 @@ flowchart LR
   ad["fbmcp-admin"]
   as["fbmcp-assist"]
   kc["Keycloak"]
+  cr["fbmcp-crud"]
   a["fbmcp-a"]
 
   daph -- "sign-in (OIDC + PKCE)" --> kc
@@ -33,6 +35,8 @@ flowchart LR
   q -- "/internal/v1" --> a
   ad -- "/internal/v1" --> a
   as -- "/internal/v1" --> a
+  daph -- "/api/v1 (user token)" --> cr
+  cr -- "/internal/v1" --> a
   q -- "/api/v1 (exchanged token)" --> c
   ad -- "/api/v1, /v1/settings<br/>(exchanged token)" --> c
   as -- "/api/v1/tiles/check<br/>(exchanged token)" --> c
