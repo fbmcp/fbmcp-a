@@ -78,7 +78,7 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
         }
         string name = jwt.GetClaim(AuthClaims.UserName)?.Value is { Length: > 0 } n ? n : sub;
         string? access = jwt.GetClaim("resource_access")?.Value;
-        return new AuthUser(sub, name, KeycloakRoles.Of(access, _options.RolesClient, _options.LegacyRolesClient));
+        return new AuthUser(sub, name, KeycloakRoles.Of(access, _options.RolesClient));
     }
 }
 

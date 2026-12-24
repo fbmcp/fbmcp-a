@@ -27,12 +27,11 @@ public class RoleTests
     }
 
     [Fact]
-    public void Roles_are_read_from_the_client_and_from_the_client_they_came_from()
+    public void Roles_are_read_from_the_roles_client_only()
     {
         const string access = """{"fbmcp-a":{"roles":["admin"]},"fbmcp-c":{"roles":["viewer"]}}""";
         Assert.Equal(["admin"], KeycloakRoles.Of(access, "fbmcp-a"));
         Assert.Equal(["viewer"], KeycloakRoles.Of(access, "fbmcp-c"));
-        Assert.Equal(["viewer", "admin"], KeycloakRoles.Of(access, "fbmcp-a", "fbmcp-c"));
         Assert.Empty(KeycloakRoles.Of(null, "fbmcp-a"));
         Assert.Empty(KeycloakRoles.Of("""{"fbmcp-a":{"roles":["root"]}}""", "fbmcp-a"));
         Assert.Empty(KeycloakRoles.Of("not json", "fbmcp-a"));

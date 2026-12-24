@@ -69,7 +69,7 @@ internal sealed class TestTokenValidator : ITokenValidator
         }
         string sub = jwt.GetClaim("sub")?.Value ?? "";
         return new AuthUser(sub, jwt.GetClaim("preferred_username")?.Value ?? sub,
-            KeycloakRoles.Of(jwt.GetClaim("resource_access")?.Value, TestAuth.RolesClient, "fbmcp-c"));
+            KeycloakRoles.Of(jwt.GetClaim("resource_access")?.Value, TestAuth.RolesClient));
     }
 }
 

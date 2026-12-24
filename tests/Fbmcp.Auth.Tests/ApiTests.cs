@@ -138,15 +138,6 @@ public class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Fact]
-    public async Task Introspect_reads_roles_from_the_old_client_during_the_move()
-    {
-        using HttpClient c = api.InternalClient();
-        string token = TestAuth.Token("dave", ["operator"], "fbmcp-c", rolesClient: "fbmcp-c");
-        IntrospectResponse? answer = await Post<IntrospectResponse>(c, "/internal/v1/introspect", new { token, audience = "fbmcp-c" });
-        Assert.Equal(new[] { "operator" }, answer!.Roles);
-    }
-
-    [Fact]
     public async Task The_token_exchange_answers_with_the_new_token()
     {
         using HttpClient c = api.InternalClient();

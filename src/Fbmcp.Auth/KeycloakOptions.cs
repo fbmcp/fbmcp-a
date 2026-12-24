@@ -36,9 +36,6 @@ internal sealed class KeycloakOptions
     /// <summary>The client whose roles are the fbmcp roles.</summary>
     public string RolesClient { get; set; } = AuthRoles.Client;
 
-    /// <summary>The client the roles came from before they moved to <see cref="RolesClient"/>; still read.</summary>
-    public string? LegacyRolesClient { get; set; } = "fbmcp-c";
-
     /// <summary>The token endpoint, for exchange and the admin service account. Empty: from <see cref="Authority"/>.</summary>
     public string? TokenEndpoint { get; set; }
 
@@ -69,18 +66,11 @@ internal sealed class KeycloakOptions
 /// <summary>The roles in <c>resource_access.&lt;client&gt;.roles</c> of a Keycloak access token.</summary>
 internal static class KeycloakRoles
 {
-    /// <summary>
-    /// The fbmcp roles of a token: the roles of <paramref name="client"/>, plus the ones of
-    /// <paramref name="legacyClient"/> while users' roles are still being moved between clients.
-    /// </summary>
-    public static IReadOnlyList<string> Of(string? resourceAccess, string client, string? legacyClient = null)
+    /// <summary>The fbmcp roles of a token: the roles of <paramref name="client"/>.</summary>
+    public static IReadOnlyList<string> Of(string? resourceAccess, string client)
     {
         HashSet<string> found = new(StringComparer.Ordinal);
         Collect(resourceAccess, client, found);
-        if (!string.IsNullOrEmpty(legacyClient) && !string.Equals(client, legacyClient, StringComparison.Ordinal))
-        {
-            Collect(resourceAccess, legacyClient, found);
-        }
         return [.. AuthRoles.All.Where(found.Contains)];
     }
 

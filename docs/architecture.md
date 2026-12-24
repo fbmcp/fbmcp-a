@@ -69,8 +69,7 @@ stay inside the installation's network.
 
 - The roles are client roles of the `fbmcp-a` client in the `fbmcp` realm: `viewer`, `operator`, `admin`.
 - `operator` includes `viewer`, and `admin` includes both.
-- A token's roles are read from `resource_access.fbmcp-a.roles`. While an installation moves from the old layout,
-  the roles of `resource_access.fbmcp-c.roles` are read too (`Keycloak:LegacyRolesClient`).
+- A token's roles are read from `resource_access.fbmcp-a.roles`.
 - daph's token carries `fbmcp-c` as its audience, so fbmcp-a accepts any of the realm's services as an audience
   (`Keycloak:Audiences`).
 
@@ -105,7 +104,7 @@ daph, the MCP clients and the other services never get that secret.
 | `Keycloak:Realm` | The realm name for the admin API when `AdminUrl` is empty (`fbmcp`). |
 | `Keycloak:ClientId`, `ClientSecret` | fbmcp-a's own client and its secret. |
 | `Keycloak:Audiences` | The audiences a portal token may carry (daph's is `fbmcp-c`). |
-| `Keycloak:RolesClient`, `LegacyRolesClient` | The client whose roles are the fbmcp roles, and the one they came from. |
+| `Keycloak:RolesClient` | The client whose roles are the fbmcp roles. |
 | `Keycloak:RequireHttpsMetadata` | False only inside Docker, where Keycloak is plain HTTP behind the proxy. |
 | `Auth:ServiceSecret` | The secret the modules send on `/internal/v1` (`FBMCP_AUTH_SERVICE_SECRET`). |
 | `Cors:Origins` | The origins allowed to call `/v1` from a browser: the portal's URL (`DAPH_URL`) and every other portal that shares this deployment (`PORTAL_URLS`). One entry may hold several origins separated by commas. |

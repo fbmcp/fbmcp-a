@@ -68,7 +68,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         {
             if (ctx.Principal?.Identity is ClaimsIdentity id)
             {
-                foreach (string role in KeycloakRoles.Of(id.FindFirst("resource_access")?.Value, keycloak.RolesClient, keycloak.LegacyRolesClient))
+                foreach (string role in KeycloakRoles.Of(id.FindFirst("resource_access")?.Value, keycloak.RolesClient))
                 {
                     id.AddClaim(new Claim(AuthClaims.Role, role));
                 }
