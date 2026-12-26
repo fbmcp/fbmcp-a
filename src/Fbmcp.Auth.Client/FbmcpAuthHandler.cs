@@ -53,6 +53,13 @@ internal sealed partial class FbmcpAuthHandler(
         {
             claims.Add(new Claim(AuthClaims.Role, role));
         }
+        if (user.Workspaces is { Count: > 0 })
+        {
+            foreach (string ws in user.Workspaces.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                claims.Add(new Claim(AuthClaims.Workspace, ws));
+            }
+        }
         var identity = new ClaimsIdentity(claims, SchemeName, AuthClaims.UserName, AuthClaims.Role);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }

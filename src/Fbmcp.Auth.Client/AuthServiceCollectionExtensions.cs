@@ -76,6 +76,11 @@ public static class AuthServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(principal);
         string id = principal.FindFirstValue(AuthClaims.Subject) ?? "";
         string name = principal.FindFirstValue(AuthClaims.UserName) is { Length: > 0 } n ? n : id;
-        return new AuthUser(id, name, [.. principal.FindAll(AuthClaims.Role).Select(c => c.Value).Distinct(StringComparer.Ordinal)]);
+        List<string> workspaces = [.. principal.FindAll(AuthClaims.Workspace).Select(c => c.Value).Distinct(StringComparer.OrdinalIgnoreCase)];
+        return new AuthUser(
+            id,
+            name,
+            [.. principal.FindAll(AuthClaims.Role).Select(c => c.Value).Distinct(StringComparer.Ordinal)],
+            workspaces.Count > 0 ? workspaces : null);
     }
 }

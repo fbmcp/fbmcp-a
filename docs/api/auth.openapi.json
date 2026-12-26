@@ -176,6 +176,40 @@
           }
         }
       }
+    },
+    "/v1/clients/service-accounts": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Keycloak clients with service accounts (client_credentials) enabled and their fbmcp roles.",
+        "operationId": "listServiceAccounts",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceAccountDto"
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -335,6 +369,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "workspaces": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -354,6 +397,15 @@
           },
           "roles": {
             "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workspaces": {
+            "type": [
+              "null",
+              "array"
+            ],
             "items": {
               "type": "string"
             }
@@ -395,6 +447,42 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ServiceAccountDto": {
+        "required": [
+          "clientId",
+          "name",
+          "enabled",
+          "userId",
+          "roles"
+        ],
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "userId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

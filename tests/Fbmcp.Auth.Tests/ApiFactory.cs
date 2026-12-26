@@ -27,7 +27,13 @@ public static class TestAuth
 
     public static readonly SymmetricSecurityKey Key = new(Encoding.UTF8.GetBytes("fbmcp-a-integration-tests-signing-key-0123456789"));
 
-    public static string Token(string user, string[] roles, string audience, string? rolesClient = RolesClient)
+    public static string Token(
+        string user,
+        string[] roles,
+        string audience,
+        string? rolesClient = RolesClient,
+        string? clientId = null,
+        string[]? workspaces = null)
     {
         var claims = new Dictionary<string, object>
         {
@@ -36,13 +42,26 @@ public static class TestAuth
                 [rolesClient ?? RolesClient] = new { roles },
             }),
         };
+        if (workspaces is { Length: > 0 })
+        {
+            claims[AuthClaims.WorkspacesClaim] = JsonSerializer.SerializeToElement(workspaces);
+        }
+        List<Claim> idClaims = [new Claim("sub", "user-" + user)];
+        if (!string.IsNullOrEmpty(user) && clientId is null)
+        {
+            idClaims.Add(new Claim("preferred_username", user));
+        }
+        if (!string.IsNullOrEmpty(clientId))
+        {
+            idClaims.Add(new Claim("client_id", clientId));
+        }
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
             Audience = audience,
             Expires = DateTime.UtcNow.AddHours(1),
             SigningCredentials = new SigningCredentials(Key, SecurityAlgorithms.HmacSha256),
-            Subject = new ClaimsIdentity([new Claim("sub", "user-" + user), new Claim("preferred_username", user)]),
+            Subject = new ClaimsIdentity(idClaims),
             Claims = claims,
         });
     }
@@ -67,9 +86,7 @@ internal sealed class TestTokenValidator : ITokenValidator
         {
             return null;
         }
-        string sub = jwt.GetClaim("sub")?.Value ?? "";
-        return new AuthUser(sub, jwt.GetClaim("preferred_username")?.Value ?? sub,
-            KeycloakRoles.Of(jwt.GetClaim("resource_access")?.Value, TestAuth.RolesClient));
+        return KeycloakTokenValidator.FromJwt(jwt, TestAuth.RolesClient);
     }
 }
 
@@ -122,6 +139,12 @@ internal sealed class FakeAdmin : IKeycloakAdmin
         _roles[userId] = [.. roles.Where(AuthRoles.IsKnown)];
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ServiceAccountDto>>(
+        [
+            new ServiceAccountDto("fbmcp-headless", "Headless monitoring client", true, "sa-headless", [AuthRoles.Operator]),
+        ]);
 }
 
 internal sealed class FakeExchanger : ITokenExchanger

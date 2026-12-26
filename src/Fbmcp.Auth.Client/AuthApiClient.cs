@@ -50,7 +50,11 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
                 cache.Remove(key);
                 return null;
             }
-            AuthUser found = new(answer.UserId ?? "", answer.UserName ?? answer.UserId ?? "", answer.Roles ?? []);
+            AuthUser found = new(
+                answer.UserId ?? "",
+                answer.UserName ?? answer.UserId ?? "",
+                answer.Roles ?? [],
+                answer.Workspaces is { Count: > 0 } ws ? ws : null);
             cache.Set(key, found, _options.CacheTtl);
             return found;
         }
@@ -97,7 +101,11 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
             MeAnswer? answer = JsonSerializer.Deserialize<MeAnswer>(text, Json);
             return answer is null
                 ? throw new AuthServiceException("fbmcp-a sent an empty answer.")
-                : new AuthUser(answer.UserId ?? "", answer.UserName ?? answer.UserId ?? "", answer.Roles ?? []);
+                : new AuthUser(
+                    answer.UserId ?? "",
+                    answer.UserName ?? answer.UserId ?? "",
+                    answer.Roles ?? [],
+                    answer.Workspaces is { Count: > 0 } ws ? ws : null);
         }
     }
 
@@ -189,7 +197,8 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         [property: JsonPropertyName("active")] bool Active,
         [property: JsonPropertyName("userId")] string? UserId,
         [property: JsonPropertyName("userName")] string? UserName,
-        [property: JsonPropertyName("roles")] List<string>? Roles);
+        [property: JsonPropertyName("roles")] List<string>? Roles,
+        [property: JsonPropertyName("workspaces")] List<string>? Workspaces = null);
 
     private sealed record Exchange(
         [property: JsonPropertyName("accessToken")] string? AccessToken,
@@ -198,7 +207,8 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
     private sealed record MeAnswer(
         [property: JsonPropertyName("userId")] string? UserId,
         [property: JsonPropertyName("userName")] string? UserName,
-        [property: JsonPropertyName("roles")] List<string>? Roles);
+        [property: JsonPropertyName("roles")] List<string>? Roles,
+        [property: JsonPropertyName("workspaces")] List<string>? Workspaces = null);
 
     private sealed record Names([property: JsonPropertyName("users")] List<NameEntry>? Users);
 

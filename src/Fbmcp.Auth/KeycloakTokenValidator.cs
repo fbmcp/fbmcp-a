@@ -71,14 +71,58 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
         {
             return null;
         }
-        string? sub = jwt.GetClaim(AuthClaims.Subject)?.Value;
-        if (string.IsNullOrEmpty(sub))
+        return FromJwt(jwt, _options.RolesClient);
+    }
+
+    internal static AuthUser? FromJwt(JsonWebToken jwt, string rolesClient)
+    {
+        if (!jwt.TryGetClaim(AuthClaims.Subject, out System.Security.Claims.Claim? subClaim) || string.IsNullOrEmpty(subClaim.Value))
         {
             return null;
         }
-        string name = jwt.GetClaim(AuthClaims.UserName)?.Value is { Length: > 0 } n ? n : sub;
-        string? access = jwt.GetClaim("resource_access")?.Value;
-        return new AuthUser(sub, name, KeycloakRoles.Of(access, _options.RolesClient));
+        string sub = subClaim.Value;
+        string name = jwt.TryGetClaim(AuthClaims.UserName, out System.Security.Claims.Claim? preferred) && preferred.Value.Length > 0 ? preferred.Value
+            : jwt.TryGetClaim("client_id", out System.Security.Claims.Claim? cid) && cid.Value.Length > 0 ? cid.Value
+            : jwt.TryGetClaim("azp", out System.Security.Claims.Claim? azp) && azp.Value.Length > 0 ? azp.Value
+            : sub;
+        string? access = jwt.TryGetClaim("resource_access", out System.Security.Claims.Claim? accessClaim) ? accessClaim.Value : null;
+        IReadOnlyList<string>? workspaces = ParseWorkspaces(jwt);
+        return new AuthUser(sub, name, KeycloakRoles.Of(access, rolesClient), workspaces);
+    }
+
+    private static List<string>? ParseWorkspaces(JsonWebToken jwt)
+    {
+        List<string> values = [];
+        foreach (System.Security.Claims.Claim c in jwt.Claims)
+        {
+            if (!string.Equals(c.Type, AuthClaims.WorkspacesClaim, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            string raw = c.Value.Trim();
+            if (raw.Length == 0) continue;
+            if (raw.StartsWith('['))
+            {
+                try
+                {
+                    List<string>? arr = System.Text.Json.JsonSerializer.Deserialize<List<string>>(raw);
+                    if (arr is not null)
+                    {
+                        values.AddRange(arr.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Ignore malformed claim JSON.
+                }
+            }
+            else
+            {
+                values.AddRange(raw.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+        }
+        List<string> distinct = [.. values.Distinct(StringComparer.OrdinalIgnoreCase)];
+        return distinct.Count > 0 ? distinct : null;
     }
 }
 

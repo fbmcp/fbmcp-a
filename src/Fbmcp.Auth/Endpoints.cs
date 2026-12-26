@@ -7,11 +7,14 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Fbmcp.Auth;
 
-/// <summary>The signed-in user: who they are and the roles fbmcp-a gives them.</summary>
-public sealed record MeDto(string UserId, string UserName, IReadOnlyList<string> Roles);
+/// <summary>The signed-in user or service account: who they are, their roles, and optional workspace scope.</summary>
+public sealed record MeDto(string UserId, string UserName, IReadOnlyList<string> Roles, IReadOnlyList<string>? Workspaces = null);
 
 /// <summary>A user for the portal's share dialog.</summary>
 public sealed record UserDto(string UserId, string Name);
+
+/// <summary>A Keycloak client with service-account (client_credentials) access enabled.</summary>
+public sealed record ServiceAccountDto(string ClientId, string? Name, bool Enabled, string? UserId, IReadOnlyList<string> Roles);
 
 /// <summary>The fbmcp roles to give a user; replaces the ones they have.</summary>
 public sealed record SetRolesRequest(IReadOnlyList<string>? Roles);
@@ -20,9 +23,9 @@ public sealed record SetRolesRequest(IReadOnlyList<string>? Roles);
 public sealed record IntrospectRequest(string? Token, string? Audience);
 
 /// <summary>The answer to a token check. <c>active</c> false: the token is not good for that audience.</summary>
-public sealed record IntrospectResponse(bool Active, string? UserId, string? UserName, IReadOnlyList<string>? Roles)
+public sealed record IntrospectResponse(bool Active, string? UserId, string? UserName, IReadOnlyList<string>? Roles, IReadOnlyList<string>? Workspaces = null)
 {
-    public static readonly IntrospectResponse Inactive = new(false, null, null, null);
+    public static readonly IntrospectResponse Inactive = new(false, null, null, null, null);
 }
 
 /// <summary>A token to exchange, for which audience.</summary>
@@ -51,6 +54,9 @@ internal static class Endpoints
         v1.MapPut("/users/{userId}/roles", SetRoles).WithName("setUserRoles").RequireAuthorization(AuthPolicies.Admin)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesValidationProblem()
             .WithSummary("Replaces a user's fbmcp roles: any of viewer, operator, admin.");
+        v1.MapGet("/clients/service-accounts", ServiceAccounts).WithName("listServiceAccounts").RequireAuthorization(AuthPolicies.Admin)
+            .ProducesProblem(StatusCodes.Status502BadGateway)
+            .WithSummary("Keycloak clients with service accounts (client_credentials) enabled and their fbmcp roles.");
 
         RouteGroupBuilder internalApi = app.MapGroup("/internal/v1").AddEndpointFilter<InternalSecretFilter>().WithTags("Internal");
         internalApi.MapPost("/introspect", Introspect).WithName("introspectToken").ProducesProblem(StatusCodes.Status502BadGateway)
@@ -64,7 +70,20 @@ internal static class Endpoints
     private static Ok<MeDto> Me(ClaimsPrincipal p)
     {
         AuthUser user = p.User();
-        return TypedResults.Ok(new MeDto(user.UserId, user.UserName, user.Roles));
+        return TypedResults.Ok(new MeDto(user.UserId, user.UserName, user.Roles, user.Workspaces));
+    }
+
+    private static async Task<Results<Ok<IReadOnlyList<ServiceAccountDto>>, ProblemHttpResult>> ServiceAccounts(
+        IKeycloakAdmin admin, CancellationToken ct)
+    {
+        try
+        {
+            return TypedResults.Ok(await admin.ListServiceAccountsAsync(ct).ConfigureAwait(false));
+        }
+        catch (KeycloakAdminException e)
+        {
+            return TypedResults.Problem(e.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
     }
 
     private static async Task<Results<Ok<IReadOnlyList<UserDto>>, ProblemHttpResult>> Users(
@@ -141,7 +160,7 @@ internal static class Endpoints
             AuthUser? user = await validator.ValidateAsync(body.Token, body.Audience!, ct).ConfigureAwait(false);
             return user is null
                 ? TypedResults.Ok(IntrospectResponse.Inactive)
-                : TypedResults.Ok(new IntrospectResponse(true, user.UserId, user.UserName, user.Roles));
+                : TypedResults.Ok(new IntrospectResponse(true, user.UserId, user.UserName, user.Roles, user.Workspaces));
         }
         catch (AuthBackendException e)
         {

@@ -3,10 +3,21 @@
 
 namespace Fbmcp.Auth;
 
-/// <summary>A user as fbmcp-a describes them: the Keycloak subject, the name they sign in with, and their roles.</summary>
-public sealed record AuthUser(string UserId, string UserName, IReadOnlyList<string> Roles)
+/// <summary>
+/// A user or service account as fbmcp-a describes them: the Keycloak subject, the display/client name, their roles,
+/// and an optional list of allowed workspaces (null or empty means unrestricted).
+/// </summary>
+public sealed record AuthUser(
+    string UserId,
+    string UserName,
+    IReadOnlyList<string> Roles,
+    IReadOnlyList<string>? Workspaces = null)
 {
     public bool HasRole(string role) => Roles.Contains(role, StringComparer.Ordinal);
+
+    /// <summary>True when this identity is allowed to access <paramref name="workspace"/>.</summary>
+    public bool AllowsWorkspace(string workspace) =>
+        Workspaces is null || Workspaces.Count == 0 || Workspaces.Contains(workspace, StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>The role names of the fbmcp realm, as client roles of the <c>fbmcp-a</c> client.</summary>
@@ -86,6 +97,8 @@ public static class AuthClaims
     public const string Subject = "sub";
     public const string UserName = "preferred_username";
     public const string Role = "role";
+    public const string Workspace = "fbmcp_workspace";
+    public const string WorkspacesClaim = "fbmcp_workspaces";
 }
 
 /// <summary>The authorization policies every module gets from <see cref="AuthServiceCollectionExtensions.AddFbmcpAuth"/>.</summary>

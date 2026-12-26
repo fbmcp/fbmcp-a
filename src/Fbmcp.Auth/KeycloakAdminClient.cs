@@ -34,6 +34,9 @@ internal interface IKeycloakAdmin
 
     /// <summary>Replaces a user's fbmcp roles. NotFound: no such user.</summary>
     Task SetRolesAsync(string userId, IReadOnlyCollection<string> roles, CancellationToken ct);
+
+    /// <summary>Keycloak clients with service accounts enabled and their fbmcp roles.</summary>
+    Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct);
 }
 
 /// <summary>
@@ -119,6 +122,23 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
         {
             await SendAsync<object>(HttpMethod.Delete, path, remove, ct).ConfigureAwait(false);
         }
+    }
+
+    public async Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct)
+    {
+        List<ClientRepresentation>? clients = await SendAsync<List<ClientRepresentation>>(
+            HttpMethod.Get, "clients?max=200", null, ct).ConfigureAwait(false);
+        List<ServiceAccountDto> result = [];
+        foreach (ClientRepresentation client in (clients ?? []).Where(c => c.ServiceAccountsEnabled && !string.IsNullOrEmpty(c.Id) && !string.IsNullOrEmpty(c.ClientId)))
+        {
+            UserRepresentation? saUser = await TryAsync<UserRepresentation>(
+                HttpMethod.Get, "clients/" + Uri.EscapeDataString(client.Id!) + "/service-account-user", ct).ConfigureAwait(false);
+            IReadOnlyList<string> roles = saUser?.Id is { Length: > 0 } uid
+                ? await RolesAsync(uid, ct).ConfigureAwait(false)
+                : [];
+            result.Add(new ServiceAccountDto(client.ClientId!, client.Name, client.Enabled, saUser?.Id, roles));
+        }
+        return [.. result.OrderBy(r => r.ClientId, StringComparer.Ordinal)];
     }
 
     /// <summary>The id Keycloak gives the <c>fbmcp-a</c> client; roles are mapped by it.</summary>
@@ -211,7 +231,10 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
 
     private sealed record ClientRepresentation(
         [property: JsonPropertyName("id")] string? Id,
-        [property: JsonPropertyName("clientId")] string? ClientId);
+        [property: JsonPropertyName("clientId")] string? ClientId,
+        [property: JsonPropertyName("name")] string? Name = null,
+        [property: JsonPropertyName("enabled")] bool Enabled = true,
+        [property: JsonPropertyName("serviceAccountsEnabled")] bool ServiceAccountsEnabled = false);
 
     private sealed record RoleRepresentation(
         [property: JsonPropertyName("id")] string? Id,

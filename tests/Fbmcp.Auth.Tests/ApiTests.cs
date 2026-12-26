@@ -158,6 +158,34 @@ public class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Service_account_token_resolves_client_name_and_workspace_scope()
+    {
+        using HttpClient internalClient = api.InternalClient();
+        string token = TestAuth.Token("sa-headless", ["operator"], "fbmcp-c", clientId: "fbmcp-headless", workspaces: ["payments", "terminals"]);
+        IntrospectResponse? answer = await Post<IntrospectResponse>(internalClient, "/internal/v1/introspect", new { token, audience = "fbmcp-c" });
+
+        Assert.NotNull(answer);
+        Assert.True(answer.Active);
+        Assert.Equal("fbmcp-headless", answer.UserName);
+        Assert.Equal(new[] { "operator" }, answer.Roles);
+        Assert.Equal(new[] { "payments", "terminals" }, answer.Workspaces);
+    }
+
+    [Fact]
+    public async Task Service_accounts_endpoint_is_admin_only()
+    {
+        using HttpClient viewer = api.PortalClient("viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/v1/clients/service-accounts")).StatusCode);
+
+        using HttpClient admin = api.PortalClient("admin");
+        ServiceAccountDto[]? accounts = await admin.GetFromJsonAsync<ServiceAccountDto[]>("/v1/clients/service-accounts");
+        Assert.NotNull(accounts);
+        ServiceAccountDto sa = Assert.Single(accounts);
+        Assert.Equal("fbmcp-headless", sa.ClientId);
+        Assert.Equal(new[] { "operator" }, sa.Roles);
+    }
+
+    [Fact]
     public async Task Openapi_document_is_current()
     {
         using HttpClient c = api.PortalClient("admin");
