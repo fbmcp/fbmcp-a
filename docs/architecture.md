@@ -1,113 +1,91 @@
-# Architecture
+# Internal Architecture
 
-fbmcp-a is one small ASP.NET Core host (.NET 10) in front of Keycloak. It holds no data: Keycloak is the store of
-users and roles, and fbmcp-a is the only service that reads it beyond the sign-in page.
+`fbmcp-a` is a stateless .NET 10 (`net10.0`) solution with two production projects:
 
-For the system around it see [system.md](system.md).
+1. `src/Fbmcp.Auth` — ASP.NET Core Minimal API service that wraps Keycloak OIDC metadata, token exchange, and the Keycloak Admin API.
+2. `src/Fbmcp.Auth.Client` — Shared library that backend services reference to authenticate incoming requests through `fbmcp-a`, exchange tokens for downstream services, and look up user names.
 
-## Context
+`fbmcp-a` has no database or persistent state. All state lives in Keycloak; `fbmcp-a` uses in-memory `IMemoryCache` for short-lived token caching and `ConfigurationManager<OpenIdConnectConfiguration>` for OIDC signing key caching.
 
-```mermaid
-flowchart LR
-  daph["daph (browser)"]
-  ai["fbmcp-c, fbmcp-query,<br/>fbmcp-admin, fbmcp-assist"]
-  kc["Keycloak"]
-  subgraph a["fbmcp-a"]
-    v1["/v1/me, /v1/users,<br/>/v1/users/{id}/roles"]
-    internal["/internal/v1/introspect,<br/>/internal/v1/exchange,<br/>/internal/v1/users"]
-  end
+## Solution and Build Configuration
 
-  daph -- "sign-in (OIDC + PKCE)" --> kc
-  daph -- "token: /v1" --> v1
-  ai -- "token: /internal/v1<br/>(shared secret)" --> internal
-  v1 -. "JWT validation (JWKS)" .-> kc
-  internal -. "JWT validation (JWKS)" .-> kc
-  v1 --> kc
-  internal -. "token exchange, users<br/>(service account)" .-> kc
-```
+- `Directory.Build.props` sets `TargetFramework` to `net10.0`, `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Deterministic=true`, `Version=4.0.0`, and `AspNetPatch=10.0.15`.
+- `global.json` pins the SDK to `10.0.100` (`rollForward: latestFeature`).
+- `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`, links `../../shared/StartupIntegrity.cs`, references `Fbmcp.Auth.Client`, and explicitly pins `Microsoft.Bcl.Cryptography` `10.0.16` alongside `Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.OpenApi`, and `Microsoft.Extensions.Hosting.WindowsServices` (`10.0.15`).
+- `Fbmcp.Auth.Client.csproj` uses `Microsoft.AspNetCore.App` framework reference and exposes internals via `InternalsVisibleTo` to `Fbmcp.Auth.Tests`, `Fbmcp.Api.IntegrationTests`, `Fbmcp.Api.Tests`, `Fbmcp.Query.Tests`, `Fbmcp.Admin.Tests`, and `Fbmcp.Assist.Tests`.
 
-- **daph** signs in at Keycloak itself (the browser needs the login page), then asks fbmcp-a for the roles that
-  hide what would be refused.
-- **fbmcp-c and the fbmcp-ai services** send each caller's token to fbmcp-a. fbmcp-a answers with the user and the
-  roles, and the module still decides which role each of its own endpoints needs.
-- **The MCP servers** keep naming Keycloak's address in their protected resource metadata: that address is for the
-  MCP client's user, not for the service.
+## `Fbmcp.Auth` Service Architecture
 
-## Projects
+### Startup Sequence (`Program.cs`)
 
-| Project | Holds |
-|---|---|
-| `src/Fbmcp.Auth` | The service: token checks, token exchange, users and roles. |
-| `src/Fbmcp.Auth.Client` | What the other modules compile in: the `Auth` scheme, the policies, the token helpers and the cache. |
-| `tests/Fbmcp.Auth.Tests` | Unit tests for the role rules, and the API against an in-memory Keycloak. |
+1. `Fbmcp.Integrity.StartupIntegrity.VerifyOnStartup("fbmcp-a")` runs before the web host builder is created.
+2. `WebApplication.CreateBuilder(args)` loads configuration and adds optional `appsettings.Local.json` (`reloadOnChange: true`).
+3. `builder.Host.UseWindowsService(o => o.ServiceName = "fbmcp-a")` registers Windows Service lifecycle support.
+4. Kestrel caps `MaxRequestBodySize` at `256 * 1024` bytes (256 KB).
+5. Startup validation checks:
+   - `Auth:ServiceSecret` must be non-empty (`ValidateOnStart()`).
+   - `Keycloak:Authority` must be non-empty unless the environment is `Testing`.
+6. Middleware pipeline order:
+   - `UseExceptionHandler()` + `UseStatusCodePages()` (paired with `AddProblemDetails()`).
+   - `UseCors()` (policy `"portal"` applied only to `/v1`).
+   - `UseAuthentication()` (JWT Bearer).
+   - `UseAuthorization()` (defines policy `admin` requiring role `admin`).
+7. Routes mapped:
+   - `GET /health` — anonymous health probe returning `{ "status": "ok" }`.
+   - `GET /openapi/v1.json` — OpenAPI document for `/v1/*` paths, requiring authorization.
+   - `/v1/*` — portal API group (`RequireCors("portal")`, `RequireAuthorization()`).
+   - `/internal/v1/*` — service-to-service API group (`AddEndpointFilter<InternalSecretFilter>()`).
 
-## Endpoints
+### Core Components in `Fbmcp.Auth`
 
-### The portal (`/v1`, a portal token)
+| Component | Responsibility |
+| --- | --- |
+| `KeycloakOptions` (`KeycloakOptions.cs`) | Binds `Keycloak` config section and resolves `TokenEndpoint`, `MetadataAddress`, and `AdminUrl` from `Authority` when overrides are not set. |
+| `KeycloakRoles` (`KeycloakOptions.cs`) | Parses `resource_access.<RolesClient>.roles` JSON from JWT claims and filters to known `AuthRoles` (`viewer`, `operator`, `admin`). |
+| `KeycloakTokenValidator` (`KeycloakTokenValidator.cs`) | Implements `ITokenValidator`. Fetches and refreshes OIDC signing keys via `ConfigurationManager<OpenIdConnectConfiguration>` (`keycloak-metadata` `HttpClient`), validates JWT issuer, audience, signature, and lifetime (`ClockSkew = 1 min`, max token length 16 KB), and maps claims to `AuthUser`. |
+| `InternalSecretFilter` (`KeycloakTokenValidator.cs`) | Endpoint filter on `/internal/v1/*`. Validates the `X-Fbmcp-Auth-Secret` header against `Auth:ServiceSecret` using `CryptographicOperations.FixedTimeEquals`. Returns `401` ProblemDetails on mismatch. |
+| `TokenExchanger` (`TokenExchanger.cs`) | Implements `ITokenExchanger`. Performs RFC 8693 token exchange against Keycloak's token endpoint, requests both the target `audience` and `RolesClient` (when different), and caches results in `IMemoryCache` keyed by audience and SHA-256 hash of `subjectToken` for `expires_in - 30s`. |
+| `KeycloakAdminClient` (`KeycloakAdminClient.cs`) | Implements `IKeycloakAdmin`. Uses a typed `HttpClient` (`BaseAddress = ResolvedAdminUrl()`, 15 s timeout) and client-credentials service token (`kc:service-token` cached for `expires_in - 30s`) to search users, fetch user names by ID, list service accounts, and read/replace `RolesClient` role mappings. |
+| `Endpoints` (`Endpoints.cs`) | Maps all `/v1/*` and `/internal/v1/*` handlers, translates `KeycloakAdminException` and `AuthBackendException` into HTTP `404`, `400`, or `502` responses. |
+| `OpenApiSetup` (`Program.cs`) | Configures document `"v1"`, sets title/version/description, and strips any path not starting with `/v1/`. |
 
-| Call | Who | What |
-|---|---|---|
-| `GET /v1/me` | any signed-in user | The user's id, name and fbmcp roles. |
-| `GET /v1/users?q=&max=` | any signed-in user | The realm's users whose name contains `q`, at most `max` (20). |
-| `GET /v1/users/{id}/roles` | admin | A user's fbmcp roles. 404: no such user. |
-| `PUT /v1/users/{id}/roles` | admin | Replaces a user's roles: any of `viewer`, `operator`, `admin`. |
+### Authentication Paths Inside `Fbmcp.Auth`
 
-daph calls these from the portal's origin, so `Cors:Origins` lists that origin; no other origin may call `/v1`.
+`Fbmcp.Auth` enforces two distinct authentication mechanisms:
 
-### The modules (`/internal/v1`, the shared secret)
+1. **Portal routes (`/v1/*`) and `/openapi/v1.json`**: Authenticated by ASP.NET Core `JwtBearer` middleware configured against `Keycloak:Authority` (and optional `Keycloak:MetadataAddress`). `MapInboundClaims` is `false`. `ValidAudiences` comes from `Keycloak:Audiences` (default: `["fbmcp-c", "fbmcp-assist", "fbmcp-a", "fbmcp-mcp", "fbmcp-admin"]`), so a portal token issued for `fbmcp-c` is accepted. In `OnTokenValidated`, `KeycloakRoles.Of` reads `resource_access.<RolesClient>.roles` and adds `role` claims to the `ClaimsIdentity`.
+2. **Internal routes (`/internal/v1/*`)**: Not protected by JWT Bearer. Instead, protected by `InternalSecretFilter`, which requires the `X-Fbmcp-Auth-Secret` header to match `Auth:ServiceSecret`. These routes do not enable CORS.
 
-| Call | What |
-|---|---|
-| `POST /internal/v1/introspect` | `{token, audience}`: `{active, userId, userName, roles}`. |
-| `POST /internal/v1/exchange` | `{subjectToken, audience}`: `{accessToken, expiresIn}`, through Keycloak. |
-| `POST /internal/v1/users` | `{ids}`: the names of the users that exist. |
+### Caching Summary
 
-The internal calls carry `X-Fbmcp-Auth-Secret` (`Auth:ServiceSecret`). The proxy never forwards `/internal`, so they
-stay inside the installation's network.
+| Cache Location | Key Shape | Lifetime | Purpose |
+| --- | --- | --- | --- |
+| `KeycloakTokenValidator` | `ConfigurationManager` internal | Default OIDC refresh policy | Avoids fetching Keycloak JWKS on every introspection call. |
+| `TokenExchanger` (`Fbmcp.Auth`) | `tx:<audience>:<SHA256(subjectToken)>` | `expires_in - 30s` (when > 0) | Reuses exchanged tokens across repeated calls. |
+| `KeycloakAdminClient` (`Fbmcp.Auth`) | `kc:service-token` | `expires_in - 30s` (when > 0) | Reuses `fbmcp-a`'s client-credentials token for Keycloak Admin API calls. |
+| `KeycloakAdminClient._clientUuid` | Instance field | Instance lifetime (typed `HttpClient` is transient) | Caches the Keycloak internal UUID of `Keycloak:RolesClient`. |
+| `AuthApiClient.IntrospectAsync` (`Fbmcp.Auth.Client`) | `intro:<Audience>:<SHA256(token)>` | `Auth:CacheTtl` (default 60 s) | Caches active `AuthUser` results and serves them as fallback if `fbmcp-a` is unreachable. |
+| `AuthApiClient.ExchangeAsync` (`Fbmcp.Auth.Client`) | `tx:<audience>:<SHA256(subjectToken)>` | `expires_in - 30s` (when > 0) | Avoids calling `fbmcp-a` `/internal/v1/exchange` for already-exchanged tokens. |
 
-## Roles
+## `Fbmcp.Auth.Client` Library Architecture
 
-- The roles are client roles of the `fbmcp-a` client in the `fbmcp` realm: `viewer`, `operator`, `admin`.
-- `operator` includes `viewer`, and `admin` includes both.
-- A token's roles are read from `resource_access.fbmcp-a.roles`.
-- An exchanged token carries only the roles of the audiences it was asked for. So fbmcp-a always asks for its own client
-  as well, and every service in a chain (fbmcp-assist, fbmcp-query, fbmcp-c) sees the user's roles. In Keycloak the client
-  `fbmcp-a` needs an audience mapper for each audience, itself included (fbmcp-docker's `keycloak/sync-realm.sh`).
-- daph's token carries `fbmcp-c` as its audience, so fbmcp-a accepts any of the realm's services as an audience
-  (`Keycloak:Audiences`).
+Backend .NET services call `services.AddFbmcpAuth(config, configure?)` (`AuthServiceCollectionExtensions.cs`), which registers:
 
-## Token checks
+- `AuthOptions` bound to the `Auth` configuration section with startup validation requiring `ServiceUrl`, `ServiceSecret`, and `Audience`.
+- `IMemoryCache` and `IHttpContextAccessor`.
+- Typed `HttpClient` for `AuthApiClient` (`BaseAddress = ServiceUrl`, `Timeout = AuthOptions.Timeout`, default 5 s).
+- `IAuthTokenService` implemented by `AuthTokenService`.
+- Authentication scheme `"FbmcpAuth"` (`FbmcpAuthHandler`) as `DefaultAuthenticateScheme`, and `AuthOptions.ChallengeScheme ?? "FbmcpAuth"` as `DefaultChallengeScheme`.
+- Authorization policies (`AuthPolicies`):
+  - `viewer`: requires `viewer`, `operator`, or `admin`.
+  - `operator`: requires `operator` or `admin`.
+  - `admin`: requires `admin`.
 
-A token is checked against the realm's signing keys, its issuer, its lifetime and the audience the calling module
-names. Keycloak's keys come from the realm's OIDC metadata and are refreshed by `ConfigurationManager`.
+Outbound service-to-service HTTP clients call `.AddFbmcpAuthTokenHandler(audience)` to attach `FbmcpAuthTokenHandler`, a `DelegatingHandler` that extracts the incoming request's `Authorization: Bearer` token from `IHttpContextAccessor`, exchanges it for `audience` via `AuthApiClient.ExchangeAsync`, and attaches the exchanged bearer token to the outbound request.
 
-The module's answer is cached in the module, keyed by the audience and a SHA-256 of the token, for
-`Auth:CacheTtl` (60 seconds). The module asks fbmcp-a once a minute per user at most. If fbmcp-a cannot be reached, a
-token it checked earlier keeps working for as long as the module remembers it; a token it never saw is refused.
+## Error Handling and Secret Hygiene
 
-## The Keycloak client
-
-`fbmcp-a` is one confidential Keycloak client:
-
-- a client secret for the standard token exchange (RFC 8693) and for the service account;
-- a service account with `view-users` and `manage-users` of the realm, which is what `/v1/users` and the roles
-  endpoints need.
-
-daph, the MCP clients and the other services never get that secret.
-
-## Settings
-
-`src/Fbmcp.Auth/appsettings.json`; `appsettings.Local.json` next to it overrides them.
-
-| Section | Meaning |
-|---|---|
-| `Keycloak:Authority` | The realm URL as it appears in tokens (`iss`), for example `https://keycloak.example/realms/fbmcp`. |
-| `Keycloak:MetadataAddress` | Where to read the OIDC metadata when it differs (inside Docker). |
-| `Keycloak:AdminUrl` | Keycloak's admin API for the realm, when it differs from `Authority`. |
-| `Keycloak:Realm` | The realm name for the admin API when `AdminUrl` is empty (`fbmcp`). |
-| `Keycloak:ClientId`, `ClientSecret` | fbmcp-a's own client and its secret. |
-| `Keycloak:Audiences` | The audiences a portal token may carry (daph's is `fbmcp-c`). |
-| `Keycloak:RolesClient` | The client whose roles are the fbmcp roles. |
-| `Keycloak:RequireHttpsMetadata` | False only inside Docker, where Keycloak is plain HTTP behind the proxy. |
-| `Auth:ServiceSecret` | The secret the modules send on `/internal/v1` (`FBMCP_AUTH_SERVICE_SECRET`). |
-| `Cors:Origins` | The origins allowed to call `/v1` from a browser: the portal's URL (`DAPH_URL`) and every other portal that shares this deployment (`PORTAL_URLS`). One entry may hold several origins separated by commas. |
+- `AuthBackendException`, `KeycloakAdminException`, and `AuthServiceException` messages include HTTP status codes, endpoint paths, or OAuth error codes, never raw tokens or secrets.
+- `TokenExchanger.Detail` parses only `error` and `error_description` from JSON error bodies and discards non-JSON bodies.
+- `InternalSecretFilter` compares UTF-8 bytes of `Auth:ServiceSecret` and `X-Fbmcp-Auth-Secret` in constant time via `CryptographicOperations.FixedTimeEquals`.
+- Both `KeycloakTokenValidator` and `AuthApiClient.IntrospectAsync` reject tokens longer than 16 KB (`16 * 1024` characters).

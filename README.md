@@ -1,45 +1,52 @@
 # fbmcp-a
 
-fbmcp-a is the Keycloak integration of the fbmcp system. It is the only service that reads Keycloak beyond the
-sign-in page: it checks the tokens the portal and the other services receive, exchanges a caller's token for one of
-another service, and reads the realm's users and their roles.
+`fbmcp-a` is the authentication and authorization service for the `fbmcp-suite`, paired with the shared .NET client library `Fbmcp.Auth.Client`. It sits between Keycloak (`realms/fbmcp`) and every other service in the suite, handling JWT verification, RFC 8693 token exchange, and user/role queries without keeping a database of its own.
 
-ASP.NET Core on .NET 10. It keeps no database: Keycloak is the store of users and roles.
+For complete documentation, see [index.md](./index.md).
 
-**In the system:** daph asks it who is signed in and which users exist; fbmcp-c and the fbmcp-ai services send it
-every token before they answer a request. It runs in the auth deployment next to Keycloak, separately from the
-application containers, which reach it through its public URL (`FBMCP_AUTH_URL`). The rest of the system is in
-[daph's docs/system.md](../daph/docs/system.md).
+## What This Repository Contains
 
-## Build, test, run
+- `src/Fbmcp.Auth`: ASP.NET Core HTTP service (`net10.0`, default port `5120`) exposing `/v1/*` portal endpoints, `/internal/v1/*` service-to-service endpoints, `/health`, and `/openapi/v1.json`.
+- `src/Fbmcp.Auth.Client`: Shared .NET class library (`net10.0`) referenced by backend services to authenticate incoming bearer tokens through `fbmcp-a`, exchange tokens for downstream audiences, and resolve user names.
+- `shared/StartupIntegrity.cs`: Startup Ed25519 manifest and IL hash verification compiled into `Fbmcp.Auth`.
+- `scripts/`: Release hardening (`harden.mjs`) and distribution verification (`verify-dist.mjs`) scripts.
+- `tests/Fbmcp.Auth.Tests`: xUnit integration and unit tests covering API endpoints, role hierarchy, token exchange, and OpenAPI parity.
 
-```sh
-dotnet build src/Fbmcp.Auth
-dotnet test fbmcp-a.slnx
-dotnet run --project src/Fbmcp.Auth
+## Prerequisites
+
+- .NET SDK `10.0.100` or later feature band (pinned in `global.json`).
+- Node.js (only needed when running `scripts/harden.mjs` or `scripts/verify-dist.mjs`).
+- A reachable Keycloak realm (`Keycloak:Authority`, `Keycloak:ClientSecret`) and shared secret (`Auth:ServiceSecret`) when running the service outside tests.
+
+## Build, Test, and Run
+
+Build the solution:
+
+```bash
+dotnet build fbmcp-a.slnx
 ```
 
-- `FBMCPA_UPDATE_OPENAPI=1 dotnet test` rewrites `docs/api/auth.openapi.json` after an intended API change (daph
-  generates its client from it).
-- Settings are in `src/Fbmcp.Auth/appsettings.json`; put local ones in `appsettings.Local.json` (not committed).
-- The host needs a Keycloak realm and a confidential client with a service account (docs/architecture.md).
+Run the test suite (runs in-memory with test doubles, no Keycloak required):
 
-## API
+```bash
+dotnet test fbmcp-a.slnx -c Release
+```
 
-| Document | For |
-|---|---|
-| `/openapi/v1.json` ([docs/api/auth.openapi.json](docs/api/auth.openapi.json)) | daph (roles, users, their roles) |
-| `/v1/me`, `/v1/users`, `/v1/users/{id}/roles` | daph |
-| `/internal/v1/introspect`, `/internal/v1/exchange`, `/internal/v1/users` | fbmcp-c and the fbmcp-ai services, with the shared secret |
+Update the checked-in OpenAPI snapshot (`docs/api/auth.openapi.json`) when `/v1/*` endpoints change:
 
-## The client library
+```bash
+FBMCPA_UPDATE_OPENAPI=1 dotnet test fbmcp-a.slnx
+```
 
-`src/Fbmcp.Auth.Client` is what the other modules compile in. `AddFbmcpAuth` registers the `Auth` scheme, the
-`viewer`/`operator`/`admin` policies and the token helpers; `AddFbmcpAuthTokenHandler` puts an exchanged token on a
-typed HTTP client. A checked token is remembered for `Auth:CacheTtl` (60 seconds), so fbmcp-a is asked about a token
-once a minute at most.
+Run the HTTP service locally (example with environment variables):
+
+```bash
+Keycloak__Authority="https://keycloak.example/realms/fbmcp" \
+Keycloak__ClientSecret="your-client-secret" \
+Auth__ServiceSecret="your-shared-secret" \
+dotnet run --project src/Fbmcp.Auth --urls http://127.0.0.1:5120
+```
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md): projects, endpoints, the Keycloak calls and the cache.
-- [docs/system.md](docs/system.md): where fbmcp-a fits in the fbmcp system.
+All architecture and feature guides are listed in [index.md](./index.md).
