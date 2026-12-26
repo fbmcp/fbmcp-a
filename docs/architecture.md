@@ -70,6 +70,9 @@ stay inside the installation's network.
 - The roles are client roles of the `fbmcp-a` client in the `fbmcp` realm: `viewer`, `operator`, `admin`.
 - `operator` includes `viewer`, and `admin` includes both.
 - A token's roles are read from `resource_access.fbmcp-a.roles`.
+- An exchanged token carries only the roles of the audiences it was asked for. So fbmcp-a always asks for its own client
+  as well, and every service in a chain (fbmcp-assist, fbmcp-query, fbmcp-c) sees the user's roles. In Keycloak the client
+  `fbmcp-a` needs an audience mapper for each audience, itself included (fbmcp-docker's `keycloak/sync-realm.sh`).
 - daph's token carries `fbmcp-c` as its audience, so fbmcp-a accepts any of the realm's services as an audience
   (`Keycloak:Audiences`).
 

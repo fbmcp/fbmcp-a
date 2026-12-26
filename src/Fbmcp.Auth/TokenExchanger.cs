@@ -17,6 +17,11 @@ internal interface ITokenExchanger
 /// <summary>
 /// Keycloak's standard token exchange (RFC 8693), as fbmcp-a's own client: a module gets a token of the same user
 /// for the next service, with the same roles. The caller's token is never sent on.
+/// <para>
+/// A token exchanged for one audience carries that client's roles only, and the fbmcp roles belong to
+/// <see cref="KeycloakOptions.RolesClient"/>. So that client is asked for too: without it the next service sees a user
+/// with no role and refuses.
+/// </para>
 /// </summary>
 internal sealed class TokenExchanger(HttpClient http, IOptions<KeycloakOptions> options, IMemoryCache cache) : ITokenExchanger
 {
@@ -37,16 +42,21 @@ internal sealed class TokenExchanger(HttpClient http, IOptions<KeycloakOptions> 
         {
             return (cached.AccessToken, cached.ExpiresIn);
         }
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        List<KeyValuePair<string, string>> fields =
+        [
+            new("grant_type", GrantType),
+            new("client_id", _options.ClientId),
+            new("client_secret", _options.ClientSecret),
+            new("subject_token", subjectToken),
+            new("subject_token_type", AccessTokenType),
+            new("requested_token_type", AccessTokenType),
+            new("audience", audience),
+        ];
+        if (_options.RolesClient.Length > 0 && !string.Equals(_options.RolesClient, audience, StringComparison.Ordinal))
         {
-            ["grant_type"] = GrantType,
-            ["client_id"] = _options.ClientId,
-            ["client_secret"] = _options.ClientSecret,
-            ["subject_token"] = subjectToken,
-            ["subject_token_type"] = AccessTokenType,
-            ["requested_token_type"] = AccessTokenType,
-            ["audience"] = audience,
-        });
+            fields.Add(new("audience", _options.RolesClient));
+        }
+        using var form = new FormUrlEncodedContent(fields);
         using HttpResponseMessage response = await http.PostAsync(_options.ResolvedTokenEndpoint(), form, ct).ConfigureAwait(false);
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
