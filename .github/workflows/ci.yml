@@ -55,10 +55,9 @@ jobs:
           KEY_JSON="$(node scripts/harden.mjs --print-pubkey)"
           INT_KID="$(node -e "console.log(JSON.parse(process.argv[1]).kid)" "$KEY_JSON")"
           INT_PUB="$(node -e "console.log(JSON.parse(process.argv[1]).publicKeyHex)" "$KEY_JSON")"
-          for platform in linux-x64 linux-arm64 macos-arm64; do
-            rid="${platform/macos/osx}"
+          for platform in linux-x64 linux-arm64; do
             name="fbmcp-a-$VERSION-$platform"
-            dotnet publish src/Fbmcp.Auth -c Release -r "$rid" --self-contained -p:Version="$VERSION" \
+            dotnet publish src/Fbmcp.Auth -c Release -r "$platform" --self-contained -p:Version="$VERSION" \
               -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$INT_KID" -p:FbmcpIntegrityPublicKeyHex="$INT_PUB" \
               -o "out/$name"
             cp LICENSE docs/api/auth.openapi.json "out/$name/"
