@@ -43,6 +43,8 @@ jobs:
           global-json-file: global.json
       - name: Test
         run: dotnet test fbmcp-a.slnx -c Release
+      - name: Build IlHardenTool
+        run: dotnet build tools/IlHardenTool/IlHardenTool.csproj -c Release
       - name: Publish
         env:
           INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
