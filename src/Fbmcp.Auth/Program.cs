@@ -78,6 +78,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(AuthPolicies.Operator, p => p.RequireRole(AuthRoles.Operator, AuthRoles.Admin))
     .AddPolicy(AuthPolicies.Admin, p => p.RequireRole(AuthRoles.Admin));
 
 // The portals call /v1 from their own origins. Only /v1 allows CORS; /internal/v1 is server-to-server.

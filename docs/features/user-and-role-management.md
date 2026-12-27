@@ -90,3 +90,7 @@ All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `
 ## Tests
 
 Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`Me_returns_the_user_and_their_roles`, `Users_are_searched_by_name`, `An_admin_reads_and_sets_roles_but_a_viewer_does_not`, `An_unknown_role_is_a_field_error`, `An_unknown_user_is_not_found`, `User_names_are_returned_for_the_ids_that_exist`, `Service_accounts_endpoint_is_admin_only`) and `tests/Fbmcp.Auth.Tests/RoleTests.cs`.
+
+## Separate users
+
+`Access:SeparateUsers` (default `false`) is for a realm whose users are strangers to each other. With `true`, `GET /v1/users` needs the `operator` or `admin` role and answers `403` to everyone else. `GET /v1/me` is unchanged.

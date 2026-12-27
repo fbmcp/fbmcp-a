@@ -48,7 +48,12 @@ internal static class Endpoints
         ArgumentNullException.ThrowIfNull(app);
         RouteGroupBuilder v1 = app.MapGroup("/v1").RequireCors("portal").RequireAuthorization().WithTags("Auth");
         v1.MapGet("/me", Me).WithName("getMe").WithSummary("The signed-in user and their roles.");
-        v1.MapGet("/users", Users).WithName("listUsers").WithSummary("Users whose name contains q, at most max (20 by default).");
+        RouteHandlerBuilder users = v1.MapGet("/users", Users).WithName("listUsers").WithSummary("Users whose name contains q, at most max (20 by default).");
+        // Users who are strangers to each other must not find each other by name.
+        if (app.Configuration.GetValue("Access:SeparateUsers", false))
+        {
+            users.RequireAuthorization(AuthPolicies.Operator);
+        }
         v1.MapGet("/users/{userId}/roles", GetRoles).WithName("getUserRoles").RequireAuthorization(AuthPolicies.Admin)
             .WithSummary("The fbmcp roles of a user.");
         v1.MapPut("/users/{userId}/roles", SetRoles).WithName("setUserRoles").RequireAuthorization(AuthPolicies.Admin)

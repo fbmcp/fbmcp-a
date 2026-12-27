@@ -47,19 +47,19 @@ internal sealed class KeycloakOptions
             ? Authority.TrimEnd('/') + "/.well-known/openid-configuration"
             : MetadataAddress);
 
-    /// <summary>Keycloak's admin API base URL for the realm.</summary>
+    /// <summary>Keycloak's admin API base URL for the realm. It ends in a slash, or a path added to it would replace the realm.</summary>
     public Uri ResolvedAdminUrl()
     {
         if (!string.IsNullOrEmpty(AdminUrl))
         {
-            return new Uri(AdminUrl.TrimEnd('/'));
+            return new Uri(AdminUrl.TrimEnd('/') + "/");
         }
         // https://keycloak/realms/fbmcp -> https://keycloak/admin/realms/fbmcp
         string realmPath = "/realms/" + Realm;
         string authority = Authority.TrimEnd('/');
         int at = authority.LastIndexOf(realmPath, StringComparison.Ordinal);
         string root = at >= 0 ? authority[..at] : authority;
-        return new Uri(root + "/admin/realms/" + Realm);
+        return new Uri(root + "/admin/realms/" + Realm + "/");
     }
 }
 

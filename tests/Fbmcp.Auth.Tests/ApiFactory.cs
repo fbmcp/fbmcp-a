@@ -154,7 +154,7 @@ internal sealed class FakeExchanger : ITokenExchanger
 }
 
 /// <summary>fbmcp-a on its own: no Keycloak and no network.</summary>
-public sealed class ApiFactory : WebApplicationFactory<Program>
+public class ApiFactory : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -197,5 +197,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         HttpClient c = CreateClient();
         c.DefaultRequestHeaders.Add(AuthApiClient.SecretHeader, TestAuth.Secret);
         return c;
+    }
+}
+
+/// <summary>fbmcp-a for an installation whose users are strangers to each other.</summary>
+public sealed class SeparateUsersFactory : ApiFactory
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseSetting("Access:SeparateUsers", "true");
     }
 }
