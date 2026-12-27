@@ -18,7 +18,7 @@ internal interface ITokenValidator
 
 /// <summary>
 /// Checks a token against the realm's signing keys and reads the user's fbmcp roles from it. Keycloak's keys are
-/// fetched once and refreshed from the realm's OIDC metadata (docs/architecture.md).
+/// fetched once and refreshed from the realm's OIDC metadata.
 /// </summary>
 internal sealed class KeycloakTokenValidator : ITokenValidator
 {

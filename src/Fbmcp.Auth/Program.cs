@@ -6,8 +6,8 @@ using Fbmcp.Auth;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
 
-// The portal's and the modules' one way to Keycloak: token checks, token exchange, and users and roles
-// (docs/architecture.md). It keeps no data of its own.
+// The portal's and the modules' one way to Keycloak: token checks, token exchange, and users and roles.
+// It keeps no data of its own.
 Fbmcp.Integrity.StartupIntegrity.VerifyOnStartup("fbmcp-a");
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -45,7 +45,7 @@ s.AddHttpClient<IKeycloakAdmin, KeycloakAdminClient>((sp, http) =>
 });
 
 // Incoming portal tokens: daph's carries fbmcp-c as its audience, so any of the realm's services is accepted.
-// Roles are client roles of fbmcp-a, read from resource_access (docs/architecture.md).
+// Roles are client roles of fbmcp-a, read from resource_access.
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     if (!string.IsNullOrEmpty(keycloak.Authority))

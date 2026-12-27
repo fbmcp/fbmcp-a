@@ -10,6 +10,7 @@ These rules apply to every agent reading, modifying, or documenting this reposit
 4. **Keep `index.md` up to date.** Every time you add, rename, or remove a document anywhere in the repository, update `index.md` in the same change with a working relative link and a one-sentence description.
 5. **One document per concrete feature.** Place feature documentation under `docs/features/<feature>.md`. Keep internal architecture in `docs/architecture.md` and suite-wide integration in `docs/system-architecture.md`.
 6. **Writing style.** Use direct, technical, plain, grounded prose. Avoid rhetorical filler and marketing phrasing (never use "not only ... but also ...", "seamlessly", "leverages", "empowers", or similar padding).
+7. **No documents in code comments.** Never name, link to, or cite a documentation file (`*.md`) in a code comment, docstring, or configuration-file comment. Write the reason in the comment itself. When you edit a comment that names one, remove the reference. Files the program reads or packages at run time are not documentation files.
 
 ## Repository Layout
 

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Fbmcp.Auth;
 
-/// <summary>Keycloak settings: the realm fbmcp-a signs in to and its own confidential client (docs/architecture.md).</summary>
+/// <summary>Keycloak settings: the realm fbmcp-a signs in to and its own confidential client.</summary>
 internal sealed class KeycloakOptions
 {
     public const string Section = "Keycloak";

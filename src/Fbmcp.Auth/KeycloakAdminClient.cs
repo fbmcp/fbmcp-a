@@ -20,7 +20,7 @@ internal sealed class KeycloakAdminException(string message, HttpStatusCode stat
     public HttpStatusCode Status { get; } = status;
 }
 
-/// <summary>The user and role calls on Keycloak's admin API (docs/architecture.md).</summary>
+/// <summary>The user and role calls on Keycloak's admin API.</summary>
 internal interface IKeycloakAdmin
 {
     /// <summary>Users whose name contains <paramref name="query"/> (all when empty), at most <paramref name="max"/>.</summary>

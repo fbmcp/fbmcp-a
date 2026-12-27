@@ -40,7 +40,7 @@ public sealed record UsersRequest(IReadOnlyList<string>? Ids);
 /// <summary>The users among the ids that exist, by id and name.</summary>
 public sealed record UsersResponse(IReadOnlyList<UserDto> Users);
 
-/// <summary>fbmcp-a's API (docs/architecture.md).</summary>
+/// <summary>fbmcp-a's API.</summary>
 internal static class Endpoints
 {
     public static void Map(WebApplication app)
