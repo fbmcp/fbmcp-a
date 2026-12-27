@@ -11,7 +11,7 @@
 
 - `Directory.Build.props` sets `TargetFramework` to `net10.0`, `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Deterministic=true`, `Version=4.0.0`, and `AspNetPatch=10.0.15`.
 - `global.json` pins the SDK to `10.0.100` (`rollForward: latestFeature`).
-- `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`, links `../../shared/StartupIntegrity.cs`, references `Fbmcp.Auth.Client`, and explicitly pins `Microsoft.Bcl.Cryptography` `10.0.16` alongside `Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.OpenApi`, and `Microsoft.Extensions.Hosting.WindowsServices` (`10.0.15`).
+- `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`, links `../../shared/StartupIntegrity.cs`, references `Fbmcp.Auth.Client`, and explicitly pins `Microsoft.Bcl.Cryptography` `10.0.16` alongside `Microsoft.AspNetCore.Authentication.JwtBearer` and `Microsoft.AspNetCore.OpenApi` (`10.0.15`).
 - `Fbmcp.Auth.Client.csproj` uses `Microsoft.AspNetCore.App` framework reference and exposes internals via `InternalsVisibleTo` to `Fbmcp.Auth.Tests`, `Fbmcp.Api.IntegrationTests`, `Fbmcp.Api.Tests`, `Fbmcp.Query.Tests`, `Fbmcp.Admin.Tests`, and `Fbmcp.Assist.Tests`.
 
 ## `Fbmcp.Auth` Service Architecture
@@ -20,17 +20,16 @@
 
 1. `Fbmcp.Integrity.StartupIntegrity.VerifyOnStartup("fbmcp-a")` runs before the web host builder is created.
 2. `WebApplication.CreateBuilder(args)` loads configuration and adds optional `appsettings.Local.json` (`reloadOnChange: true`).
-3. `builder.Host.UseWindowsService(o => o.ServiceName = "fbmcp-a")` registers Windows Service lifecycle support.
-4. Kestrel caps `MaxRequestBodySize` at `256 * 1024` bytes (256 KB).
-5. Startup validation checks:
+3. Kestrel caps `MaxRequestBodySize` at `256 * 1024` bytes (256 KB).
+4. Startup validation checks:
    - `Auth:ServiceSecret` must be non-empty (`ValidateOnStart()`).
    - `Keycloak:Authority` must be non-empty unless the environment is `Testing`.
-6. Middleware pipeline order:
+5. Middleware pipeline order:
    - `UseExceptionHandler()` + `UseStatusCodePages()` (paired with `AddProblemDetails()`).
    - `UseCors()` (policy `"portal"` applied only to `/v1`).
    - `UseAuthentication()` (JWT Bearer).
    - `UseAuthorization()` (defines policy `admin` requiring role `admin`).
-7. Routes mapped:
+6. Routes mapped:
    - `GET /health` — anonymous health probe returning `{ "status": "ok" }`.
    - `GET /openapi/v1.json` — OpenAPI document for `/v1/*` paths, requiring authorization.
    - `/v1/*` — portal API group (`RequireCors("portal")`, `RequireAuthorization()`).

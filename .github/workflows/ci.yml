@@ -19,6 +19,19 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/lint.sh
+
   services:
     runs-on: ubuntu-24.04
     env:
@@ -40,9 +53,8 @@ jobs:
           KEY_JSON="$(node scripts/harden.mjs --print-pubkey)"
           INT_KID="$(node -e "console.log(JSON.parse(process.argv[1]).kid)" "$KEY_JSON")"
           INT_PUB="$(node -e "console.log(JSON.parse(process.argv[1]).publicKeyHex)" "$KEY_JSON")"
-          for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
+          for platform in linux-x64 linux-arm64 macos-arm64; do
             rid="${platform/macos/osx}"
-            rid="${rid/windows/win}"
             name="fbmcp-a-$VERSION-$platform"
             dotnet publish src/Fbmcp.Auth -c Release -r "$rid" --self-contained -p:Version="$VERSION" \
               -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$INT_KID" -p:FbmcpIntegrityPublicKeyHex="$INT_PUB" \
@@ -50,11 +62,7 @@ jobs:
             cp LICENSE docs/api/auth.openapi.json "out/$name/"
             node scripts/harden.mjs --dir "out/$name" --product fbmcp-a --assembly Fbmcp.Auth.dll --version "$VERSION"
             node scripts/verify-dist.mjs --dir "out/$name" --product fbmcp-a
-            if [ "$platform" = windows-x64 ]; then
-              (cd out && zip -qr "../dist/$name.zip" "$name")
-            else
-              tar -C out -czf "dist/$name.tar.gz" "$name"
-            fi
+            tar -C out -czf "dist/$name.tar.gz" "$name"
           done
       - uses: actions/upload-artifact@v5
         with:

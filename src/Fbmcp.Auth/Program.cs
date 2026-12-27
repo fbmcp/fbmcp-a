@@ -11,9 +11,7 @@ using Microsoft.Extensions.Options;
 Fbmcp.Integrity.StartupIntegrity.VerifyOnStartup("fbmcp-a");
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
-// A Windows service starts in System32: settings files are read next to the program instead.
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
-builder.Host.UseWindowsService(o => o.ServiceName = "fbmcp-a");
 
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 256 * 1024);
 

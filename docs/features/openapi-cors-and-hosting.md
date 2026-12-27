@@ -1,6 +1,6 @@
 # OpenAPI, CORS, and Hosting
 
-This document covers `Fbmcp.Auth`'s OpenAPI document generation, CORS configuration for portal origins, health probe, Kestrel and Windows Service hosting, and startup configuration validation (`src/Fbmcp.Auth/Program.cs`).
+This document covers `Fbmcp.Auth`'s OpenAPI document generation, CORS configuration for portal origins, health probe, Kestrel hosting, and startup configuration validation (`src/Fbmcp.Auth/Program.cs`).
 
 ## OpenAPI Document
 
@@ -42,7 +42,6 @@ Browser requests from portal frontends (such as `daph`) are authorized by the `"
 
 - **Request size limit**: Kestrel caps `Limits.MaxRequestBodySize` at `256 * 1024` bytes (256 KB).
 - **Local configuration file**: Loads optional `appsettings.Local.json` with `reloadOnChange: true` alongside standard `appsettings.json` and environment variables.
-- **Windows Service hosting**: Calls `builder.Host.UseWindowsService(o => o.ServiceName = "fbmcp-a")` so the binary can run directly as a Windows Service (`Microsoft.Extensions.Hosting.WindowsServices`).
 - **Globalization**: `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`.
 - **Error formatting**: Registers `AddProblemDetails()` and places `UseExceptionHandler()` and `UseStatusCodePages()` at the start of the HTTP pipeline, followed by `UseCors()`, `UseAuthentication()`, and `UseAuthorization()`.
 

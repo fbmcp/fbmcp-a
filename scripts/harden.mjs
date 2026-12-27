@@ -25,15 +25,27 @@ function parsePrivateKey(raw) {
     return createPrivateKey({ key: trimmed, format: 'pem', type: 'pkcs8' });
   }
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64u = Buffer.from(trimmed, 'base64url');
   if (b64u.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64 = Buffer.from(trimmed, 'base64');
   if (b64.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   return createPrivateKey({ key: b64, format: 'der', type: 'pkcs8' });
 }
@@ -57,7 +69,8 @@ function stripDebugArtifacts(root) {
 }
 
 function isExcludedRelPath(relPosix) {
-  if (relPosix === 'integrity.json' || relPosix === 'LICENSE' || relPosix === 'README.md') return true;
+  if (relPosix === 'integrity.json' || relPosix === 'LICENSE' || relPosix === 'README.md')
+    return true;
   if (relPosix.startsWith('appsettings') && relPosix.endsWith('.json')) return true;
   return false;
 }
@@ -95,7 +108,7 @@ function runIlHardenTool(repoRoot, args) {
     execFileSync(
       'dotnet',
       ['build', toolProj, '-c', 'Release', '--no-restore', '--disable-build-servers', '-m:1'],
-      { stdio: 'pipe', env: dotnetEnv }
+      { stdio: 'pipe', env: dotnetEnv },
     );
   }
   return execFileSync('dotnet', [toolDll, ...args], { encoding: 'utf8', env: dotnetEnv });
@@ -128,7 +141,9 @@ const product = args.product || '';
 const assembly = args.assembly || '';
 const version = args.version || '3.0.0';
 if (!fs.existsSync(dir) || !product || !assembly) {
-  throw new Error('Usage: harden.mjs --dir <publishDir> --product <name> --assembly <dllName> [--version <ver>] | --print-pubkey');
+  throw new Error(
+    'Usage: harden.mjs --dir <publishDir> --product <name> --assembly <dllName> [--version <ver>] | --print-pubkey',
+  );
 }
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -137,7 +152,7 @@ stripDebugArtifacts(dir);
 const seed = Math.floor(Date.now() / 1000) & 0x7fffffff;
 runIlHardenTool(repoRoot, ['--obfuscate', dir, '--assembly', assembly, '--seed', String(seed)]);
 const ilHashes = JSON.parse(
-  runIlHardenTool(repoRoot, ['--il-hashes', dir, '--assembly', assembly]).trim()
+  runIlHardenTool(repoRoot, ['--il-hashes', dir, '--assembly', assembly]).trim(),
 );
 
 const files = {};
@@ -167,4 +182,6 @@ const manifest = {
   kid,
 };
 fs.writeFileSync(path.join(dir, 'integrity.json'), JSON.stringify(manifest, null, 2));
-console.log(`Hardened ${product} (${Object.keys(files).length} files, ${Object.keys(ilHashes).length} IL hashes, kid=${kid}).`);
+console.log(
+  `Hardened ${product} (${Object.keys(files).length} files, ${Object.keys(ilHashes).length} IL hashes, kid=${kid}).`,
+);

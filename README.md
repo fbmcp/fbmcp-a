@@ -47,6 +47,14 @@ Auth__ServiceSecret="your-shared-secret" \
 dotnet run --project src/Fbmcp.Auth --urls http://127.0.0.1:5120
 ```
 
+## Format and Lint
+
+```bash
+scripts/lint.sh                        # check every source file (needs uv)
+scripts/lint.sh --fix                  # fix what the tools can fix
+git config core.hooksPath .githooks    # once per clone: run the check before every commit
+```
+
 ## Documentation
 
 All architecture and feature guides are listed in [index.md](./index.md).
