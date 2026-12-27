@@ -9,7 +9,7 @@
 
 ## Solution and Build Configuration
 
-- `Directory.Build.props` sets `TargetFramework` to `net10.0`, `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Deterministic=true`, `Version=4.0.0`, and `AspNetPatch=10.0.15`.
+- `Directory.Build.props` sets `TargetFramework` to `net10.0`, `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Deterministic=true`, `Version=4.1.0`, and `AspNetPatch=10.0.15`.
 - `global.json` pins the SDK to `10.0.100` (`rollForward: latestFeature`).
 - `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`, links `../../shared/StartupIntegrity.cs`, references `Fbmcp.Auth.Client`, and explicitly pins `Microsoft.Bcl.Cryptography` `10.0.16` alongside `Microsoft.AspNetCore.Authentication.JwtBearer` and `Microsoft.AspNetCore.OpenApi` (`10.0.15`).
 - `Fbmcp.Auth.Client.csproj` uses `Microsoft.AspNetCore.App` framework reference and exposes internals via `InternalsVisibleTo` to `Fbmcp.Auth.Tests`, `Fbmcp.Api.IntegrationTests`, `Fbmcp.Api.Tests`, `Fbmcp.Query.Tests`, `Fbmcp.Admin.Tests`, and `Fbmcp.Assist.Tests`.

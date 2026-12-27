@@ -14,7 +14,7 @@ These rules apply to every agent reading, modifying, or documenting this reposit
 
 ## Repository Layout
 
-- `fbmcp-a.slnx` — Solution file (`net10.0`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Version=4.0.0` in `Directory.Build.props`).
+- `fbmcp-a.slnx` — Solution file (`net10.0`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Version=4.1.0` in `Directory.Build.props`).
 - `src/Fbmcp.Auth/` — ASP.NET Core Minimal API host (`Program.cs`, `Endpoints.cs`, `KeycloakOptions.cs`, `KeycloakTokenValidator.cs`, `KeycloakAdminClient.cs`, `TokenExchanger.cs`, `appsettings.json`).
 - `src/Fbmcp.Auth.Client/` — Shared client library (`AuthApiClient.cs`, `AuthOptions.cs`, `AuthServiceCollectionExtensions.cs`, `AuthUser.cs`, `FbmcpAuthHandler.cs`, `FbmcpAuthTokenHandler.cs`).
 - `shared/StartupIntegrity.cs` — Startup integrity verifier compiled into `Fbmcp.Auth`.
