@@ -1,0 +1,18 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Auth.Keys</RootNamespace>
+    <Description>The key service's client, and what is encrypted with an owner's key.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Auth.Identity/Fbmcp.Auth.Identity.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -8,14 +8,15 @@ Suite roles are client roles defined on the `fbmcp-a` Keycloak client (`AuthRole
 
 | Role | Constant | Implied Roles (`AuthRoles.Implied`) |
 | --- | --- | --- |
-| `viewer` | `AuthRoles.Viewer` | `["viewer"]` |
-| `operator` | `AuthRoles.Operator` | `["viewer", "operator"]` |
-| `admin` | `AuthRoles.Admin` | `["viewer", "operator", "admin"]` |
+| `member` | `AuthRoles.Member` | `["member"]` |
+| `viewer` | `AuthRoles.Viewer` | `["member", "viewer"]` |
+| `operator` | `AuthRoles.Operator` | `["member", "viewer", "operator"]` |
+| `admin` | `AuthRoles.Admin` | `["member", "viewer", "operator", "admin"]` |
 
 `AuthRoles` provides:
 
-- `All`: ordered list `["viewer", "operator", "admin"]` (weakest to strongest).
-- `IsKnown(role)`: returns `true` only for `viewer`, `operator`, or `admin`.
+- `All`: ordered list `["member", "viewer", "operator", "admin"]` (weakest to strongest).
+- `IsKnown(role)`: returns `true` only for these four.
 - `Implied(role)`: returns the roles implied by `role`, or empty for unknown values.
 - `Strongest(roles)`: returns the strongest known role in the sequence, or `null`.
 - `Weakest(roles)`: returns the weakest role that implies every role in the sequence, or `null` if any role is unknown or the sequence is empty.
@@ -27,16 +28,16 @@ Suite roles are client roles defined on the `fbmcp-a` Keycloak client (`AuthRole
 
 ## Portal Endpoints (`/v1/*`)
 
-All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `JwtBearer` middleware (`ValidIssuer = Keycloak:Authority`, `ValidAudiences = Keycloak:Audiences`, roles populated in `OnTokenValidated` from `resource_access.<RolesClient>.roles`) and apply the `"portal"` CORS policy.
+All `/v1/*` routes need a user's token that is good for the service that sends it, checked as in [token-introspection.md](./token-introspection.md) (`UserTokenHandler`). `Endpoints.Calls` names the permission of each route; a route that is not listed there is refused.
 
 ### `GET /v1/me` (`getMe`)
 
-- **Authorization**: Any authenticated user.
-- **Response (`200 OK`, `MeDto`)**: `{ userId, userName, roles, workspaces }` built from `ClaimsPrincipal.User()`.
+- **Authorization**: Any authenticated user, also without a role.
+- **Response (`200 OK`, `MeDto`)**: `{ userId, userName, roles, permissions, workspaces }` built from `ClaimsPrincipal.User()`. `permissions` is what `Permissions.Of` gives for the roles; the portal shows its menu by it.
 
 ### `GET /v1/users` (`listUsers`)
 
-- **Authorization**: Any authenticated user.
+- **Authorization**: `users.search`.
 - **Query parameters**:
   - `q` (optional `string`): case-insensitive substring search forwarded to Keycloak (`search=`).
   - `max` (optional `int`, default `20`): clamped to `1..100` in `KeycloakAdminClient.SearchUsersAsync`.
@@ -45,13 +46,13 @@ All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `
 
 ### `GET /v1/users/{userId}/roles` (`getUserRoles`)
 
-- **Authorization**: `admin` policy (`AuthPolicies.Admin`, requires role `admin`).
+- **Authorization**: `users.manage` (role `admin`).
 - **Response (`200 OK`, `string[]`)**: User's known `fbmcp` roles ordered by `AuthRoles.All`.
 - **Errors**: `404 Not Found` if Keycloak returns `404` for `userId`; `502 Bad Gateway` for other Keycloak Admin API failures.
 
 ### `PUT /v1/users/{userId}/roles` (`setUserRoles`)
 
-- **Authorization**: `admin` policy.
+- **Authorization**: `users.manage`.
 - **Request body (`SetRolesRequest`)**: `{ "roles": ["operator"] }`. Passing `null` or `[]` clears all known `fbmcp` roles.
 - **Validation**: Every entry is checked with `AuthRoles.IsKnown`. Any unknown role returns `400 Bad Request` (`ValidationProblem` on field `roles`).
 - **Behavior**:
@@ -63,19 +64,37 @@ All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `
 
 ### `GET /v1/clients/service-accounts` (`listServiceAccounts`)
 
-- **Authorization**: `admin` policy.
+- **Authorization**: `users.manage`.
 - **Behavior**: Fetches up to 200 clients from Keycloak (`clients?max=200`), filters to clients with `serviceAccountsEnabled == true`, resolves each client's service-account user (`clients/{id}/service-account-user`) and that user's `fbmcp` roles, and sorts the result by `clientId` (`StringComparer.Ordinal`).
 - **Response (`200 OK`, `ServiceAccountDto[]`)**: `[ { clientId, name, enabled, userId, roles } ]`.
 - **Error (`502 Bad Gateway`)**: ProblemDetails on `KeycloakAdminException`.
 
+## Accounts (`/internal/v1/accounts/*`)
+
+Only `fbmcp-accounts` may call these (`AccountEndpoints.cs`, `KeycloakAccounts.cs`). Each checks by itself whether the account is one that may be changed:
+
+| Path | What it does |
+| --- | --- |
+| `/find`, `/read` | An account by email address or by id: whether it has a password and a second step, and whether it is an admin's. `204` when there is none |
+| `/create` | Makes an account without a password, and has Keycloak send the link to set it up |
+| `/remove-unfinished` | Removes an account that has no password |
+| `/reset-factor` | Removes the second step and the recovery codes, ends the sessions, and sends a link to set up an authenticator app and new codes. Never for an admin |
+| `/close` | Blocks an account and ends its sessions. Never that of staff |
+| `/remove-closed` | Removes an account that was closed before |
+| `/events` | What Keycloak's log of sign-ins has about a user, 500 entries at a time (`skip`) |
+
 ## Internal Endpoint (`/internal/v1/users`)
 
 - **Route**: `POST /internal/v1/users` (`listUserNames`)
-- **Authentication**: `X-Fbmcp-Auth-Secret` header (`InternalSecretFilter`).
+- **Authentication**: The certificate of `fbmcp-c`, the only service that may look up names.
 - **Request body (`UsersRequest`)**: `{ "ids": ["user-alice", "user-carol"] }`.
 - **Behavior**: Iterates up to 200 non-empty IDs, queries `users/{id}` in Keycloak, omits IDs that return `404`, and returns the existing users.
 - **Response (`200 OK`, `UsersResponse`)**: `{ "users": [ { "userId": "...", "name": "..." } ] }`.
 - **Error (`502 Bad Gateway`)**: ProblemDetails on `KeycloakAdminException`.
+
+## Ending a Session (`/internal/v1/sessions/end`)
+
+`POST /internal/v1/sessions/end` with `{ "userId": "...", "sessionId": "..." }` ends a session at Keycloak. Only `fbmcp-gateway` may call it. The answer is `{ "found": false }` when the user has no such session. Every token made in the session stops counting at once.
 
 ## Keycloak Admin API Client (`KeycloakAdminClient`)
 
@@ -83,7 +102,7 @@ All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `
 
 - **Base address**: `KeycloakOptions.ResolvedAdminUrl()` — uses `Keycloak:AdminUrl` when set, otherwise rewrites `{Authority}` from `/realms/{Realm}` to `/admin/realms/{Realm}`.
 - **Timeout**: `15` seconds.
-- **Authentication**: Requests a `client_credentials` token for `Keycloak:ClientId` / `Keycloak:ClientSecret` from `ResolvedTokenEndpoint()` and caches it in `IMemoryCache` under `kc:service-token` for `expires_in - 30s` (when positive).
+- **Authentication**: Requests a `client_credentials` token for `Keycloak:ClientId` and the service's certificate from `ResolvedTokenEndpoint()` and caches it in `IMemoryCache` under `kc:service-token` for `expires_in - 30s` (when positive).
 - **Roles client UUID lookup**: Resolves the Keycloak internal UUID of `Keycloak:RolesClient` via `GET clients?clientId=<RolesClient>` and stores it in `_clientUuid` for the instance lifetime. Throws `KeycloakAdminException` (`424 FailedDependency`) if the client does not exist in the realm.
 - **User display name fallback**: Uses Keycloak `username` if non-empty, otherwise `id`, otherwise `"unknown"`.
 
@@ -91,6 +110,13 @@ All `/v1/*` routes require a valid JWT Bearer token accepted by `Fbmcp.Auth`'s `
 
 Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`Me_returns_the_user_and_their_roles`, `Users_are_searched_by_name`, `An_admin_reads_and_sets_roles_but_a_viewer_does_not`, `An_unknown_role_is_a_field_error`, `An_unknown_user_is_not_found`, `User_names_are_returned_for_the_ids_that_exist`, `Service_accounts_endpoint_is_admin_only`) and `tests/Fbmcp.Auth.Tests/RoleTests.cs`.
 
+## The caller's own account
+
+Two internal calls are about the user whose token the calling service sends. Only the services that `Paths` names may make them.
+
+- `POST /internal/v1/own/email` (`getOwnEmail`): the email address that the user has confirmed, or none.
+- `POST /internal/v1/own/become-owner` (`becomeOwner`): gives a `member` the role `viewer`. It changes nothing for anyone with a stronger role, and no call can raise somebody further.
+
 ## Separate users
 
-`Access:SeparateUsers` (default `false`) is for a realm whose users are strangers to each other. With `true`, `GET /v1/users` needs the `operator` or `admin` role and answers `403` to everyone else. `GET /v1/me` is unchanged.
+`Access:SeparateUsers` (default `false`) is for a realm whose users are strangers to each other. With `true`, a `viewer` has neither `users.search` nor `operations.read`, so `GET /v1/users` answers `403` to them. `GET /v1/me` is unchanged.

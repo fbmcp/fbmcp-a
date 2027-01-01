@@ -1,6 +1,6 @@
 # Startup Integrity and Release Hardening
 
-`Fbmcp.Auth` embeds a startup integrity verifier (`shared/StartupIntegrity.cs`) and ships with Node.js release scripts (`scripts/harden.mjs`, `scripts/verify-dist.mjs`) used by `.github/workflows/ci.yml` and `.github/workflows/release.yml` to harden, sign, and verify self-contained release artifacts.
+`Fbmcp.Auth`, `Fbmcp.Gateway` and `Fbmcp.Accounts` embed a startup integrity verifier (`shared/StartupIntegrity.cs`) and ship with Node.js release scripts (`scripts/harden.mjs`, `scripts/verify-dist.mjs`) used by `.github/workflows/ci.yml` and `.github/workflows/release.yml` to harden, sign, and verify self-contained release artifacts.
 
 ## Startup Verification (`StartupIntegrity`)
 
@@ -26,7 +26,7 @@ At the top of `Program.cs`, `Fbmcp.Integrity.StartupIntegrity.VerifyOnStartup("f
    - Validates the token format `FBMINT1.<base64url-payload>.<base64url-signature>` (64-byte signature).
    - Verifies the Ed25519 signature over `UTF8("FBMINT1.<base64url-payload>")` using the embedded `Ed25519Verifier`.
 5. **Payload and file checks**:
-   - Confirms `v == 1`, `product == "fbmcp-a"`, `payload.kid == envelope.kid`, and `files` is non-empty.
+   - Confirms `v == 1`, `product` is the program's own (`fbmcp-a` or `fbmcp-gateway`), `payload.kid == envelope.kid`, and `files` is non-empty.
    - Rejects any relative path containing `..` or rooted paths.
    - Reads every listed file, checks exact byte length (`size`), and compares `SHA512.HashData(content)` against `sha512` using `CryptographicOperations.FixedTimeEquals`.
 6. **Method IL hash checks (`VerifyIlHashes`)**:
@@ -78,4 +78,4 @@ Requires `INTEGRITY_SIGNING_KEY` (derives the trusted public key from it) and ve
 ## CI and Release Workflows
 
 - `.github/workflows/release.yml` runs on pushes of tags matching `v[0-9]+.[0-9]+.[0-9]+`, verifies the tag matches `<Version>` in `Directory.Build.props`, calls `ci.yml`, validates `<component>-<VERSION>-<platform>.<ext>` archive naming, generates `<repo>-<VERSION>-SHA256SUMS.txt`, and creates the GitHub Release.
-- `.github/workflows/ci.yml` runs `dotnet test fbmcp-a.slnx -c Release`, extracts the public key via `harden.mjs --print-pubkey`, publishes self-contained builds for `linux-x64` and `linux-arm64` with `FbmcpIntegrityEnforce=true`, copies `LICENSE` and `docs/api/auth.openapi.json` into each bundle, runs `harden.mjs` and `verify-dist.mjs`, and archives `.tar.gz`.
+- `.github/workflows/ci.yml` runs `dotnet test fbmcp-a.slnx -c Release`, extracts the public key via `harden.mjs --print-pubkey`, publishes self-contained builds of both programs for `linux-x64` and `linux-arm64` with `FbmcpIntegrityEnforce=true`, copies `LICENSE` and `docs/api/auth.openapi.json` into each bundle, runs `harden.mjs` and `verify-dist.mjs`, and archives `.tar.gz`.

@@ -27,6 +27,7 @@ internal static class IlObfuscator
             resolver.AddSearchDirectory(runtimeDir);
         }
 
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- a build tool that reads the build output
         byte[] original = File.ReadAllBytes(fullPath);
         using var ms = new MemoryStream(original);
         using var asm = AssemblyDefinition.ReadAssembly(

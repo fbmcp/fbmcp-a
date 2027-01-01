@@ -118,7 +118,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Replaces a user\u0027s fbmcp roles: any of viewer, operator, admin.",
+        "summary": "Replaces a user\u0027s fbmcp roles: any of member, viewer, operator, admin.",
         "operationId": "setUserRoles",
         "parameters": [
           {
@@ -214,6 +214,132 @@
   },
   "components": {
     "schemas": {
+      "AccountChanged": {
+        "required": [
+          "done"
+        ],
+        "type": "object",
+        "properties": {
+          "done": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccountCreated": {
+        "required": [
+          "userId"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountDto": {
+        "required": [
+          "userId",
+          "email",
+          "hasPassword",
+          "hasFactor",
+          "isAdmin",
+          "isStaff"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "hasPassword": {
+            "type": "boolean"
+          },
+          "hasFactor": {
+            "type": "boolean"
+          },
+          "isAdmin": {
+            "type": "boolean"
+          },
+          "isStaff": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccountEventDto": {
+        "required": [
+          "at",
+          "what",
+          "name",
+          "address",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "what": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "address": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AccountRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "userId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "factor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "invited": {
+            "type": "boolean",
+            "default": false
+          },
+          "skip": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 0
+          }
+        }
+      },
       "AnonymousTypeOfstring": {
         "required": [
           "status"
@@ -225,6 +351,38 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "EndSessionRequest": {
+        "required": [
+          "userId",
+          "sessionId"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "EndSessionResponse": {
+        "required": [
+          "found"
+        ],
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean"
           }
         }
       },
@@ -378,6 +536,26 @@
             "items": {
               "type": "string"
             }
+          },
+          "expiresAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "client": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "signedInAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -385,7 +563,8 @@
         "required": [
           "userId",
           "userName",
-          "roles"
+          "roles",
+          "permissions"
         ],
         "type": "object",
         "properties": {
@@ -401,11 +580,59 @@
               "type": "string"
             }
           },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "workspaces": {
             "type": [
               "null",
               "array"
             ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OwnEmailResponse": {
+        "required": [
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "OwnRequest": {
+        "required": [
+          "token"
+        ],
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "OwnRolesResponse": {
+        "required": [
+          "roles"
+        ],
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
             "items": {
               "type": "string"
             }

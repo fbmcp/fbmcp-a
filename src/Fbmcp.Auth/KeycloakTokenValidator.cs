@@ -17,7 +17,8 @@ internal interface ITokenValidator
 }
 
 /// <summary>
-/// Checks a token against the realm's signing keys and reads the user's fbmcp roles from it. Keycloak's keys are
+/// Checks a token against the realm's signing keys and reads the user's fbmcp roles from it. Whether it still counts is
+/// what <see cref="LiveTokens"/> asks. Keycloak's keys are
 /// fetched once and refreshed from the realm's OIDC metadata.
 /// </summary>
 internal sealed class KeycloakTokenValidator : ITokenValidator
@@ -32,7 +33,7 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
         ArgumentNullException.ThrowIfNull(http);
         var retriever = new HttpDocumentRetriever(http.CreateClient("keycloak-metadata"))
         {
-            RequireHttps = _options.RequireHttpsMetadata,
+            RequireHttps = true,
         };
         _configuration = new ConfigurationManager<OpenIdConnectConfiguration>(
             _options.ResolvedMetadataAddress().AbsoluteUri,
@@ -71,7 +72,9 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
         {
             return null;
         }
-        return FromJwt(jwt, _options.RolesClient);
+        return FromJwt(jwt, _options.RolesClient) is { } user
+            ? user with { Client = jwt.TryGetClaim("azp", out System.Security.Claims.Claim? client) ? client.Value : null, ExpiresAt = new DateTimeOffset(DateTime.SpecifyKind(jwt.ValidTo, DateTimeKind.Utc)) }
+            : null;
     }
 
     internal static AuthUser? FromJwt(JsonWebToken jwt, string rolesClient)
@@ -87,7 +90,10 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
             : sub;
         string? access = jwt.TryGetClaim("resource_access", out System.Security.Claims.Claim? accessClaim) ? accessClaim.Value : null;
         IReadOnlyList<string>? workspaces = ParseWorkspaces(jwt);
-        return new AuthUser(sub, name, KeycloakRoles.Of(access, rolesClient), workspaces);
+        return new AuthUser(sub, name, KeycloakRoles.Of(access, rolesClient), workspaces)
+        {
+            SignedInAt = jwt.TryGetPayloadValue(AuthClaims.SignedInAt, out long at) && at > 0 ? DateTimeOffset.FromUnixTimeSeconds(at) : null,
+        };
     }
 
     private static List<string>? ParseWorkspaces(JsonWebToken jwt)
@@ -123,32 +129,5 @@ internal sealed class KeycloakTokenValidator : ITokenValidator
         }
         List<string> distinct = [.. values.Distinct(StringComparer.OrdinalIgnoreCase)];
         return distinct.Count > 0 ? distinct : null;
-    }
-}
-
-/// <summary>The secret every module sends on fbmcp-a's internal calls (<c>Auth:ServiceSecret</c>).</summary>
-internal sealed class ServiceAuthOptions
-{
-    public const string Section = "Auth";
-
-    public string ServiceSecret { get; set; } = "";
-}
-
-/// <summary>Refuses an internal call whose <see cref="AuthApiClient.SecretHeader"/> is not the shared secret.</summary>
-internal sealed class InternalSecretFilter(IOptions<ServiceAuthOptions> options) : IEndpointFilter
-{
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(next);
-        string secret = options.Value.ServiceSecret;
-        string sent = context.HttpContext.Request.Headers[AuthApiClient.SecretHeader].ToString();
-        byte[] a = System.Text.Encoding.UTF8.GetBytes(secret);
-        byte[] b = System.Text.Encoding.UTF8.GetBytes(sent);
-        if (secret.Length == 0 || a.Length != b.Length || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b))
-        {
-            return TypedResults.Problem("The shared secret is missing or wrong.", statusCode: StatusCodes.Status401Unauthorized);
-        }
-        return await next(context).ConfigureAwait(false);
     }
 }

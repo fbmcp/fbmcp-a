@@ -46,7 +46,6 @@ internal sealed class TokenExchanger(HttpClient http, IOptions<KeycloakOptions> 
         [
             new("grant_type", GrantType),
             new("client_id", _options.ClientId),
-            new("client_secret", _options.ClientSecret),
             new("subject_token", subjectToken),
             new("subject_token_type", AccessTokenType),
             new("requested_token_type", AccessTokenType),

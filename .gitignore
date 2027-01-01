@@ -1,5 +1,7 @@
 bin/
 obj/
+# A package for database migrations writes a folder with a backslash in its name when it is built on a Mac or Linux.
+bin\\*/
 *.user
 TestResults/
 appsettings.Local.json

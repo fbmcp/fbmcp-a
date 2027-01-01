@@ -1,6 +1,6 @@
-# OpenAPI, CORS, and Hosting
+# OpenAPI and Hosting
 
-This document covers `Fbmcp.Auth`'s OpenAPI document generation, CORS configuration for portal origins, health probe, Kestrel hosting, and startup configuration validation (`src/Fbmcp.Auth/Program.cs`).
+This document covers `Fbmcp.Auth`'s OpenAPI document generation, callers, health probe, Kestrel hosting, and startup configuration validation (`src/Fbmcp.Auth/Program.cs`).
 
 ## OpenAPI Document
 
@@ -18,13 +18,16 @@ This document covers `Fbmcp.Auth`'s OpenAPI document generation, CORS configurat
   FBMCPA_UPDATE_OPENAPI=1 dotnet test fbmcp-a.slnx
   ```
 
-## Portal CORS
+## Callers
 
-Browser requests from portal frontends (such as `daph`) are authorized by the `"portal"` CORS policy:
+| Path | Who may call it |
+| --- | --- |
+| `/v1/*` | `fbmcp-gateway`, `fbmcp-query`, `fbmcp-admin` |
+| `/openapi/v1.json` | `fbmcp-gateway` |
+| `/internal/v1/*` | Every service with rights in `CallerRights.cs` |
+| `/health` | The container itself |
 
-- **Scope**: Applied only to the `/v1` route group (`RequireCors("portal")`). `/internal/v1/*` and `/health` do not enable CORS.
-- **Configuration**: Reads `Cors:Origins` (`string[]`). Each element may contain one or more comma-separated origins (allowing a single setting such as `PORTAL_URLS` to pass multiple origins). Entries are split on `,`, trimmed of whitespace and trailing `/`, and deduplicated case-insensitively (`StringComparer.OrdinalIgnoreCase`).
-- **Permissions**: Configured with `WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()`. Unlisted origins receive no `Access-Control-Allow-Origin` header.
+A browser reaches `/v1/*` only through the gateway. No path answers another website.
 
 ## Health Endpoint
 
@@ -43,13 +46,13 @@ Browser requests from portal frontends (such as `daph`) are authorized by the `"
 - **Request size limit**: Kestrel caps `Limits.MaxRequestBodySize` at `256 * 1024` bytes (256 KB).
 - **Local configuration file**: Loads optional `appsettings.Local.json` with `reloadOnChange: true` alongside standard `appsettings.json` and environment variables.
 - **Globalization**: `Fbmcp.Auth.csproj` sets `InvariantGlobalization=true`.
-- **Error formatting**: Registers `AddProblemDetails()` and places `UseExceptionHandler()` and `UseStatusCodePages()` at the start of the HTTP pipeline, followed by `UseCors()`, `UseAuthentication()`, and `UseAuthorization()`.
+- **Error formatting**: Registers `AddProblemDetails()` and places `UseServiceCallers`, `UseExceptionHandler()` and `UseStatusCodePages()` at the start of the HTTP pipeline, followed by `UseAuthentication()`, and `UseAuthorization()`.
 
 ## Startup Configuration Validation
 
 At startup, `Program.cs` enforces:
 
-1. `Auth:ServiceSecret` must be non-empty (`ValidateOnStart()`).
+1. `Service:Certificates`, `Service:Port` and `Service:LocalPort` must be set ([service-identity.md](./service-identity.md)).
 2. `Keycloak:Authority` must be non-empty unless `ASPNETCORE_ENVIRONMENT` is `"Testing"`.
 
 ### Default `appsettings.json` Values
@@ -60,13 +63,9 @@ At startup, `Program.cs` enforces:
 | `Keycloak:Authority` | `""` |
 | `Keycloak:Realm` | `"fbmcp"` |
 | `Keycloak:ClientId` | `"fbmcp-a"` |
-| `Keycloak:ClientSecret` | `""` |
-| `Keycloak:RequireHttpsMetadata` | `true` |
-| `Keycloak:Audiences` | `["fbmcp-c", "fbmcp-assist", "fbmcp-a", "fbmcp-mcp", "fbmcp-admin"]` |
 | `Keycloak:RolesClient` | `"fbmcp-a"` |
-| `Auth:ServiceSecret` | `""` |
-| `Cors:Origins` | `[]` |
+| `Service:Port`, `Service:LocalPort` | `5120`, `5121` |
 
 ## Tests
 
-Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`The_portal_origin_may_call_the_api`, `Another_origin_gets_no_cors_headers`, `Anonymous_calls_are_refused`, `A_token_for_another_realm_is_not_a_fbmcp_token`, `Openapi_document_is_current`).
+Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`Anonymous_calls_are_refused`, `A_token_for_another_realm_is_not_a_fbmcp_token`, `Openapi_document_is_current`).

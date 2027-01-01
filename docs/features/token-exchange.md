@@ -5,8 +5,7 @@ Backend services do not forward a caller's token directly to another service wit
 ## Endpoint
 
 - **Route**: `POST /internal/v1/exchange` (`exchangeToken`)
-- **Authentication**: Requires the `X-Fbmcp-Auth-Secret` header matching `Auth:ServiceSecret`, verified in constant time by `InternalSecretFilter`. Missing or wrong secrets return `401 Unauthorized`.
-- **CORS**: Not enabled on `/internal/v1/*`.
+- **Authentication**: The certificate of the calling service. `CallerRights.cs` says what each service may ask; anything else is `403`. A service may exchange only a token it received itself, and only for the audiences on its list.
 
 ### Request Body (`ExchangeRequest`)
 
@@ -35,11 +34,12 @@ Backend services do not forward a caller's token directly to another service wit
 
 `TokenExchanger` (`src/Fbmcp.Auth/TokenExchanger.cs`) implements `ITokenExchanger` and posts a `application/x-www-form-urlencoded` request to `KeycloakOptions.ResolvedTokenEndpoint()` (`Keycloak:TokenEndpoint` if set, otherwise `{Keycloak:Authority}/protocol/openid-connect/token`):
 
+`fbmcp-a` signs in to Keycloak with its certificate (`client-x509`), so there is no client secret.
+
 | Form Field | Value |
 | --- | --- |
 | `grant_type` | `urn:ietf:params:oauth:grant-type:token-exchange` |
 | `client_id` | `Keycloak:ClientId` (default `fbmcp-a`) |
-| `client_secret` | `Keycloak:ClientSecret` |
 | `subject_token` | Caller's JWT |
 | `subject_token_type` | `urn:ietf:params:oauth:token-type:access_token` |
 | `requested_token_type` | `urn:ietf:params:oauth:token-type:access_token` |
@@ -48,7 +48,7 @@ Backend services do not forward a caller's token directly to another service wit
 
 ### Dual-Audience Role Preservation
 
-In Keycloak, an exchanged token only includes `resource_access` roles for the requested audiences. Because suite roles (`viewer`, `operator`, `admin`) belong to `Keycloak:RolesClient` (`fbmcp-a`), requesting only `audience=fbmcp-crud` would omit `resource_access["fbmcp-a"].roles` and cause the downstream service to reject the caller.
+In Keycloak, an exchanged token only includes `resource_access` roles for the requested audiences. Because suite roles (`member`, `viewer`, `operator`, `admin`) belong to `Keycloak:RolesClient` (`fbmcp-a`), requesting only `audience=fbmcp-crud` would omit `resource_access["fbmcp-a"].roles` and cause the downstream service to reject the caller.
 
 When `Keycloak:RolesClient` is non-empty and differs from the requested `audience`, `TokenExchanger` appends a second `audience` form field with `Keycloak:RolesClient`. When the target `audience` equals `Keycloak:RolesClient`, only one `audience` field is sent.
 
@@ -71,7 +71,6 @@ When Keycloak returns a non-success HTTP status code, `TokenExchanger.Detail` at
 | `Keycloak:Authority` | `""` | Base realm URL used to derive the token endpoint when `TokenEndpoint` is unset. |
 | `Keycloak:TokenEndpoint` | `null` | Optional override URL for Keycloak's token endpoint (used inside Docker). |
 | `Keycloak:ClientId` | `"fbmcp-a"` | Confidential client ID performing the exchange. |
-| `Keycloak:ClientSecret` | `""` | Secret for `Keycloak:ClientId`. |
 | `Keycloak:RolesClient` | `"fbmcp-a"` | Client whose roles must be preserved on exchanged tokens. |
 
 ## Tests

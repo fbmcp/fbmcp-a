@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fbmcp.Auth;
+using Fbmcp.Auth.Identity;
 
 namespace Fbmcp.Auth.Tests;
 
@@ -28,28 +29,6 @@ public class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
         using HttpClient c = api.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/v1/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/v1/users")).StatusCode);
-    }
-
-    [Fact]
-    public async Task The_portal_origin_may_call_the_api()
-    {
-        using HttpClient c = api.CreateClient();
-        using HttpRequestMessage preflight = new(HttpMethod.Options, "/v1/me");
-        preflight.Headers.Add("Origin", "https://portal.example");
-        preflight.Headers.Add("Access-Control-Request-Method", "GET");
-        using HttpResponseMessage r = await c.SendAsync(preflight);
-        Assert.Equal(HttpStatusCode.NoContent, r.StatusCode);
-        Assert.Equal("https://portal.example", r.Headers.GetValues("Access-Control-Allow-Origin").Single());
-    }
-
-    [Fact]
-    public async Task Another_origin_gets_no_cors_headers()
-    {
-        using HttpClient c = api.ClientFor("bob", "viewer");
-        using HttpRequestMessage get = new(HttpMethod.Get, "/v1/me");
-        get.Headers.Add("Origin", "https://elsewhere.example");
-        using HttpResponseMessage r = await c.SendAsync(get);
-        Assert.False(r.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
     [Fact]
@@ -104,53 +83,83 @@ public class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/v1/users/user-nobody/roles")).StatusCode);
     }
 
-    [Fact]
-    public async Task Internal_calls_need_the_shared_secret()
+    [Theory]
+    [InlineData(ServiceNames.Proxy, HttpStatusCode.Forbidden)]
+    [InlineData(ServiceNames.Ml, HttpStatusCode.Forbidden)]
+    [InlineData(TestCaller.Local, HttpStatusCode.Forbidden)]
+    [InlineData(ServiceNames.Houses, HttpStatusCode.Forbidden)]
+    [InlineData(ServiceNames.Core, HttpStatusCode.OK)]
+    public async Task A_service_asks_only_about_tokens_that_are_for_it(string caller, HttpStatusCode expected)
     {
-        using HttpClient anonymous = api.CreateClient();
-        using HttpResponseMessage refused = await anonymous.PostAsJsonAsync("/internal/v1/introspect",
+        using HttpClient c = api.Service(caller);
+        using HttpResponseMessage r = await c.PostAsJsonAsync("/internal/v1/introspect",
             new { token = TestAuth.Token("bob", ["viewer"], "fbmcp-c"), audience = "fbmcp-c" });
-        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/v1/introspect")
-        {
-            Content = new StringContent("""{"token":"x","audience":"fbmcp-c"}""", System.Text.Encoding.UTF8, "application/json"),
-        };
-        request.Headers.Add(AuthApiClient.SecretHeader, "not-the-secret");
-        using HttpResponseMessage bad = await anonymous.SendAsync(request);
-        Assert.Equal(HttpStatusCode.Unauthorized, bad.StatusCode);
+        Assert.Equal(expected, r.StatusCode);
     }
 
     [Fact]
-    public async Task Introspect_returns_the_user_and_stays_inactive_for_a_foreign_audience()
+    public async Task A_token_says_whose_it_is_until_its_session_ends()
     {
-        using HttpClient c = api.InternalClient();
+        using HttpClient c = api.Service(ServiceNames.Core);
         string token = TestAuth.Token("carol", ["operator"], "fbmcp-c");
+        var question = new { token, audience = "fbmcp-c" };
 
-        IntrospectResponse? good = await Post<IntrospectResponse>(c, "/internal/v1/introspect", new { token, audience = "fbmcp-c" });
+        IntrospectResponse? good = await Post<IntrospectResponse>(c, "/internal/v1/introspect", question);
         Assert.True(good!.Active);
         Assert.Equal("user-carol", good.UserId);
         Assert.Equal("carol", good.UserName);
         Assert.Equal(new[] { "operator" }, good.Roles);
 
-        IntrospectResponse? wrong = await Post<IntrospectResponse>(c, "/internal/v1/introspect", new { token, audience = "fbmcp-mcp" });
-        Assert.False(wrong!.Active);
+        api.State.Changed[token] = new TokenState([AuthRoles.Viewer]);
+        Assert.Empty((await Post<IntrospectResponse>(c, "/internal/v1/introspect", question))!.Roles!);
+
+        api.State.Changed[token] = null;
+        Assert.False((await Post<IntrospectResponse>(c, "/internal/v1/introspect", question))!.Active);
     }
 
     [Fact]
-    public async Task The_token_exchange_answers_with_the_new_token()
+    public async Task A_user_who_was_removed_is_refused_at_once()
     {
-        using HttpClient c = api.InternalClient();
-        ExchangeResponse? answer = await Post<ExchangeResponse>(c, "/internal/v1/exchange",
-            new { subjectToken = TestAuth.Token("alice", ["viewer"], "fbmcp-c"), audience = "fbmcp-mcp" });
-        Assert.Equal("exchanged-for-fbmcp-mcp", answer!.AccessToken);
-        Assert.Equal(300, answer.ExpiresIn);
+        using HttpClient c = api.ClientFor("bob", "viewer");
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/v1/me")).StatusCode);
+        api.State.Changed[c.DefaultRequestHeaders.Authorization!.Parameter!] = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/v1/me")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(ServiceNames.Gateway, "fbmcp-a", "fbmcp-crud", HttpStatusCode.OK)]
+    [InlineData(ServiceNames.Assist, "fbmcp-assist", "fbmcp-mcp", HttpStatusCode.OK)]
+    [InlineData(ServiceNames.Assist, "fbmcp-assist", "fbmcp-crud", HttpStatusCode.Forbidden)] // Not its right.
+    [InlineData(ServiceNames.Assist, "fbmcp-c", "fbmcp-mcp", HttpStatusCode.Forbidden)] // A token for another service.
+    [InlineData(ServiceNames.Houses, "fbmcp-crud", "fbmcp-c", HttpStatusCode.Forbidden)]
+    public async Task A_service_exchanges_only_its_own_tokens_and_only_for_the_services_it_calls(
+        string caller, string audience, string wanted, HttpStatusCode expected)
+    {
+        using HttpClient c = api.Service(caller);
+        using HttpResponseMessage r = await c.PostAsJsonAsync("/internal/v1/exchange",
+            new { subjectToken = TestAuth.Token("alice", ["viewer"], audience), audience = wanted });
+        Assert.Equal(expected, r.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            Assert.Equal(new ExchangeResponse($"exchanged-for-{wanted}", 300), await r.Content.ReadFromJsonAsync<ExchangeResponse>());
+        }
+    }
+
+    [Fact]
+    public async Task Only_the_gateway_ends_sessions_and_only_the_users_own()
+    {
+        var mine = new { userId = "user-alice", sessionId = "session-1" };
+        using HttpClient gateway = api.Service(ServiceNames.Gateway);
+        Assert.True((await Post<EndSessionResponse>(gateway, "/internal/v1/sessions/end", mine))!.Found);
+        Assert.False((await Post<EndSessionResponse>(gateway, "/internal/v1/sessions/end", new { userId = "user-bob", mine.sessionId }))!.Found);
+        using HttpClient other = api.Service(ServiceNames.Core);
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsJsonAsync("/internal/v1/sessions/end", mine)).StatusCode);
     }
 
     [Fact]
     public async Task User_names_are_returned_for_the_ids_that_exist()
     {
-        using HttpClient c = api.InternalClient();
+        using HttpClient c = api.Service(ServiceNames.Core);
         using HttpResponseMessage r = await c.PostAsJsonAsync("/internal/v1/users",
             new { ids = new[] { "user-alice", "user-nobody", "user-carol" } });
         UsersResponse? answer = await r.Content.ReadFromJsonAsync<UsersResponse>();
@@ -160,7 +169,7 @@ public class ApiTests(ApiFactory api) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Service_account_token_resolves_client_name_and_workspace_scope()
     {
-        using HttpClient internalClient = api.InternalClient();
+        using HttpClient internalClient = api.Service(ServiceNames.Core);
         string token = TestAuth.Token("sa-headless", ["operator"], "fbmcp-c", clientId: "fbmcp-headless", workspaces: ["payments", "terminals"]);
         IntrospectResponse? answer = await Post<IntrospectResponse>(internalClient, "/internal/v1/introspect", new { token, audience = "fbmcp-c" });
 

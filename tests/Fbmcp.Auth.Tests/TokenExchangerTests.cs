@@ -33,7 +33,7 @@ public class TokenExchangerTests
         using var keycloak = new Keycloak();
         using var http = new HttpClient(keycloak);
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var exchanger = new TokenExchanger(http, Options.Create(new KeycloakOptions { Authority = "http://kc.test/realms/fbmcp", ClientSecret = "s" }), cache);
+        var exchanger = new TokenExchanger(http, Options.Create(new KeycloakOptions { Authority = "http://kc.test/realms/fbmcp" }), cache);
 
         (string token, _) = await exchanger.ExchangeAsync("user-token", audience, CancellationToken.None);
 

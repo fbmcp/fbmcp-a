@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Security.Claims;
+using Fbmcp.Auth.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -29,10 +30,10 @@ public static class AuthServiceCollectionExtensions
         }
         services.AddOptions<AuthOptions>()
             .Validate(o => o.ServiceUrl is not null, "Auth:ServiceUrl is required (fbmcp-a's address).")
-            .Validate(o => o.ServiceSecret.Length > 0, "Auth:ServiceSecret is required (FBMCP_AUTH_SERVICE_SECRET).")
             .Validate(o => o.Audience.Length > 0, "Auth:Audience is required (the audience of this module's tokens).")
             .ValidateOnStart();
 
+        services.AddServiceIdentity(config);
         services.AddMemoryCache();
         services.AddHttpContextAccessor();
         services.AddHttpClient<AuthApiClient>((sp, http) =>
@@ -40,7 +41,7 @@ public static class AuthServiceCollectionExtensions
             AuthOptions o = sp.GetRequiredService<IOptions<AuthOptions>>().Value;
             http.BaseAddress = o.ServiceUrl;
             http.Timeout = o.Timeout;
-        });
+        }).ToService(ServiceNames.Auth);
         services.AddTransient<IAuthTokenService, AuthTokenService>();
 
         // The challenge scheme is an option, not a service: read it now, so the MCP servers can keep their own.
@@ -55,9 +56,7 @@ public static class AuthServiceCollectionExtensions
             .AddScheme<AuthenticationSchemeOptions, FbmcpAuthHandler>(FbmcpAuthHandler.SchemeName, null);
 
         services.AddAuthorizationBuilder()
-            .AddPolicy(AuthPolicies.Viewer, p => p.RequireRole(AuthRoles.Viewer, AuthRoles.Operator, AuthRoles.Admin))
-            .AddPolicy(AuthPolicies.Operator, p => p.RequireRole(AuthRoles.Operator, AuthRoles.Admin))
-            .AddPolicy(AuthPolicies.Admin, p => p.RequireRole(AuthRoles.Admin));
+            .AddPermissions(config.SeparateUsers());
         return services;
     }
 

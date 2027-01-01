@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
-using System.Security.Claims;
 using Fbmcp.Auth;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Fbmcp.Auth.Identity;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
 // The portal's and the modules' one way to Keycloak: token checks, token exchange, and users and roles.
@@ -15,14 +15,13 @@ builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, relo
 
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 256 * 1024);
 
+builder.AddServiceIdentity();
+
 IServiceCollection s = builder.Services;
 s.AddProblemDetails();
 s.AddMemoryCache();
 s.AddSingleton(TimeProvider.System);
 s.Configure<KeycloakOptions>(builder.Configuration.GetSection(KeycloakOptions.Section));
-s.AddOptions<ServiceAuthOptions>().Bind(builder.Configuration.GetSection(ServiceAuthOptions.Section))
-    .Validate(o => o.ServiceSecret.Length > 0, "Auth:ServiceSecret is required (FBMCP_AUTH_SERVICE_SECRET).")
-    .ValidateOnStart();
 
 KeycloakOptions keycloak = builder.Configuration.GetSection(KeycloakOptions.Section).Get<KeycloakOptions>() ?? new();
 if (string.IsNullOrEmpty(keycloak.Authority) && !builder.Environment.IsEnvironment("Testing"))
@@ -30,79 +29,45 @@ if (string.IsNullOrEmpty(keycloak.Authority) && !builder.Environment.IsEnvironme
     throw new InvalidOperationException("Keycloak:Authority is not set.");
 }
 
-s.AddHttpClient();
-s.AddHttpClient("keycloak-metadata");
-s.AddHttpClient("keycloak-exchange");
+// Keycloak knows fbmcp-a by its certificate, on these connections alone: nobody can sign in as it from outside.
+s.AddHttpClient("keycloak-metadata").ToService(ServiceNames.Keycloak);
 s.AddSingleton<ITokenValidator, KeycloakTokenValidator>();
-s.AddTransient<ITokenExchanger, TokenExchanger>();
-s.AddHttpClient<IKeycloakAdmin, KeycloakAdminClient>((sp, http) =>
+s.AddHttpClient<ITokenState, KeycloakTokenState>(http => http.Timeout = TimeSpan.FromSeconds(4)).ToService(ServiceNames.Keycloak);
+s.AddTransient<LiveTokens>();
+s.AddHttpClient<ITokenExchanger, TokenExchanger>(http => http.Timeout = TimeSpan.FromSeconds(10)).ToService(ServiceNames.Keycloak);
+s.AddHttpClient<KeycloakAdminApi>((sp, http) =>
 {
     KeycloakOptions o = sp.GetRequiredService<IOptions<KeycloakOptions>>().Value;
     http.BaseAddress = o.ResolvedAdminUrl();
     http.Timeout = TimeSpan.FromSeconds(15);
-});
+}).ToService(ServiceNames.Keycloak);
+s.AddTransient<IKeycloakAdmin, KeycloakAdminClient>();
+s.AddTransient<IKeycloakAccounts, KeycloakAccounts>();
 
-// Incoming portal tokens: daph's carries fbmcp-c as its audience, so any of the realm's services is accepted.
-// Roles are client roles of fbmcp-a, read from resource_access.
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-{
-    if (!string.IsNullOrEmpty(keycloak.Authority))
-    {
-        options.Authority = keycloak.Authority;
-    }
-    if (!string.IsNullOrEmpty(keycloak.MetadataAddress))
-    {
-        options.MetadataAddress = keycloak.MetadataAddress;
-    }
-    options.RequireHttpsMetadata = keycloak.RequireHttpsMetadata;
-    options.MapInboundClaims = false;
-    options.TokenValidationParameters.ValidIssuer = keycloak.Authority;
-    options.TokenValidationParameters.ValidAudiences = keycloak.Audiences;
-    options.TokenValidationParameters.NameClaimType = AuthClaims.UserName;
-    options.TokenValidationParameters.RoleClaimType = AuthClaims.Role;
-    options.Events = new JwtBearerEvents
-    {
-        OnTokenValidated = ctx =>
-        {
-            if (ctx.Principal?.Identity is ClaimsIdentity id)
-            {
-                foreach (string role in KeycloakRoles.Of(id.FindFirst("resource_access")?.Value, keycloak.RolesClient))
-                {
-                    id.AddClaim(new Claim(AuthClaims.Role, role));
-                }
-            }
-            return Task.CompletedTask;
-        },
-    };
-});
+s.AddAuthentication(UserTokenHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, UserTokenHandler>(UserTokenHandler.SchemeName, null);
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(AuthPolicies.Operator, p => p.RequireRole(AuthRoles.Operator, AuthRoles.Admin))
-    .AddPolicy(AuthPolicies.Admin, p => p.RequireRole(AuthRoles.Admin));
-
-// The portals call /v1 from their own origins. Only /v1 allows CORS; /internal/v1 is server-to-server.
-// One entry may hold several origins separated by commas, so one setting (PORTAL_URLS) can list every portal.
-string[] origins =
-[
-    .. (builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
-        .SelectMany(o => (o ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        .Select(o => o.TrimEnd('/'))
-        .Distinct(StringComparer.OrdinalIgnoreCase),
-];
-s.AddCors(o => o.AddPolicy("portal", p => p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
+    .AddPermissions(builder.Configuration.SeparateUsers());
 
 OpenApiSetup.Add(s);
 
 WebApplication app = builder.Build();
 
+// The portal comes through the gateway. Each service has rights of its own (CallerRights.cs).
+app.UseServiceCallers(new ServiceCallers()
+    .AllowLocal("/health")
+    .Allow("/v1", ServiceNames.Gateway, ServiceNames.Query, ServiceNames.Admin)
+    .Allow("/openapi", ServiceNames.Gateway)
+    .Allow("/internal", Rights.Callers));
 app.UseExceptionHandler();
 app.UseStatusCodePages();
-app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" }));
-app.MapOpenApi("/openapi/v1.json").RequireAuthorization();
+app.MapOpenApi("/openapi/v1.json").RequireAuthorization(Permissions.DataRead);
 Endpoints.Map(app);
+AccountEndpoints.Map(app);
 
 await app.RunAsync().ConfigureAwait(false);
 

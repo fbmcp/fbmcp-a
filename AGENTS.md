@@ -15,21 +15,31 @@ These rules apply to every agent reading, modifying, or documenting this reposit
 ## Repository Layout
 
 - `fbmcp-a.slnx` — Solution file (`net10.0`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Version=4.1.0` in `Directory.Build.props`).
-- `src/Fbmcp.Auth/` — ASP.NET Core Minimal API host (`Program.cs`, `Endpoints.cs`, `KeycloakOptions.cs`, `KeycloakTokenValidator.cs`, `KeycloakAdminClient.cs`, `TokenExchanger.cs`, `appsettings.json`).
-- `src/Fbmcp.Auth.Client/` — Shared client library (`AuthApiClient.cs`, `AuthOptions.cs`, `AuthServiceCollectionExtensions.cs`, `AuthUser.cs`, `FbmcpAuthHandler.cs`, `FbmcpAuthTokenHandler.cs`).
-- `shared/StartupIntegrity.cs` — Startup integrity verifier compiled into `Fbmcp.Auth`.
+- `src/Fbmcp.Auth/` — ASP.NET Core Minimal API host (`Program.cs`, `Endpoints.cs`, `KeycloakOptions.cs`, `KeycloakTokenValidator.cs`, `KeycloakAdminClient.cs`, `TokenExchanger.cs`, `UserTokenHandler.cs`, `LiveTokens.cs`, `CallerRights.cs`, `appsettings.json`).
+- `src/Fbmcp.Gateway/` — The portal's gateway: `Sessions/`, `Requests/` (signatures, limits, refusals), `Forwarding/`, `Data/`. It holds no business rules: what a user may do is decided by the services.
+- `src/Fbmcp.Accounts/` — Accounts that people make themselves: `SignUps/`, `Mail/`, `Recoveries/`, `Own/`, `Departures/`, `Data/`. It has no right at Keycloak and asks `fbmcp-a`.
+- `src/Fbmcp.Auth.Identity/` — Shared library for certificates between services (`ServiceIdentity.cs`, `ServiceHosting.cs`, `ServiceNames.cs`, `ModelServers.cs`).
+- `src/Fbmcp.Auth.Client/` — Shared client library (`AuthApiClient.cs`, `AuthOptions.cs`, `AuthServiceCollectionExtensions.cs`, `AuthUser.cs`, `FbmcpAuthHandler.cs`, `FbmcpAuthTokenHandler.cs`, `LiveAccess.cs`, `Permissions.cs`, `PermissionAuthorization.cs`, `RecentSignIn.cs`).
+- `src/Fbmcp.Auth.Database/` — Shared library for services with a database (`RowRules.cs`, `DatabaseSetup.cs`, `DatabaseSession.cs`, `DatabaseServices.cs`): separate accounts, the `migrate` step, row rules, and encrypted texts (`Sealing/`).
+- `src/Fbmcp.Auth.Keys/` — Shared client of the key service (`KeyStore.cs`, `KeyStoreOptions.cs`, `OwnerKeys.cs`, `OwnerKey.cs`).
+- `shared/StartupIntegrity.cs` — Startup integrity verifier compiled into `Fbmcp.Auth`, `Fbmcp.Gateway` and `Fbmcp.Accounts`.
 - `scripts/harden.mjs`, `scripts/verify-dist.mjs` — Release IL hardening, manifest signing, and dist verification scripts.
-- `tests/Fbmcp.Auth.Tests/` — xUnit test suite (`ApiFactory.cs`, `ApiTests.cs`, `RoleTests.cs`, `TokenExchangerTests.cs`).
+- `tests/Fbmcp.Auth.Tests/` — xUnit test suite (`ApiFactory.cs`, `ApiTests.cs`, `RoleTests.cs`, `TokenExchangerTests.cs`, `KeyTests.cs`, `ServiceIdentityTests.cs` and others).
+- `tests/Fbmcp.Gateway.Tests/`, `tests/Fbmcp.Accounts.Tests/` — Tests of the two services with a database, against PostgreSQL.
+- `tests/Shared/` — Test helpers for `Fbmcp.Auth.Database`, linked by the tests of `fbmcp-c` and `fbmcp-crud`, which test that library against PostgreSQL.
 
 ## Format and Lint
 
 - Run `scripts/lint.sh --fix` after every change; `scripts/lint.sh` must pass. The release pipeline runs it as the `lint` job, and `.githooks/pre-commit` runs it before a commit in clones where `git config core.hooksPath .githooks` is set.
 - The same `scripts/lint.sh` is used in every repository of the suite, with fixed tool versions. It skips vendored and generated files.
+- Run `scripts/scan.sh` before a release and after changing packages; it needs Docker and `uv`. It looks for secrets, packages with known weaknesses, and dangerous code. `.github/workflows/security.yml` runs it on pull requests, on `main`, every week and in the release pipeline. An exception (`.gitleaks.toml`, or a `nosemgrep` comment on the line) says why.
 
 ## Build and Verification Commands
 
 - Build: `dotnet build fbmcp-a.slnx`
+- Start the key service for the tests: `eval "$(../fbmcp-docker/fbmcp-docker/scripts/test-key-service.sh start)"`
+- Name a PostgreSQL for the tests of the gateway and the accounts: `export FBMCP_GATEWAY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres"`
 - Test: `dotnet test fbmcp-a.slnx -c Release`
 - Regenerate OpenAPI snapshot after `/v1/*` changes: `FBMCPA_UPDATE_OPENAPI=1 dotnet test fbmcp-a.slnx`
 
-When changing public contracts in `Fbmcp.Auth.Client`, check impact on downstream consumers in the suite (`fbmcp-c`, `fbmcp-crud`, `fbmcp-ai`).
+When changing public contracts in `Fbmcp.Auth.Client` or anything in `Fbmcp.Auth.Identity`, `Fbmcp.Auth.Database` or `Fbmcp.Auth.Keys`, run the tests of `fbmcp-c` and `fbmcp-crud`, and check impact on downstream consumers in the suite (`fbmcp-c`, `fbmcp-crud`, `fbmcp-ai`).

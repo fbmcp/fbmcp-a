@@ -13,6 +13,15 @@ public sealed record AuthUser(
     IReadOnlyList<string> Roles,
     IReadOnlyList<string>? Workspaces = null)
 {
+    /// <summary>When the checked token expires; null when the user was not read from a token.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>The Keycloak client the token was made for: <c>fbmcp-a</c> for one that is used between services.</summary>
+    public string? Client { get; init; }
+
+    /// <summary>When the user last gave password and second factor; null for the account of a program.</summary>
+    public DateTimeOffset? SignedInAt { get; init; }
+
     public bool HasRole(string role) => Roles.Contains(role, StringComparer.Ordinal);
 
     /// <summary>True when this identity is allowed to access <paramref name="workspace"/>.</summary>
@@ -26,24 +35,28 @@ public static class AuthRoles
     /// <summary>The Keycloak client whose roles every module reads.</summary>
     public const string Client = "fbmcp-a";
 
+    /// <summary>Someone who was only invited to help others. They become a viewer with the first thing of their own.</summary>
+    public const string Member = "member";
+
     public const string Viewer = "viewer";
     public const string Operator = "operator";
     public const string Admin = "admin";
 
-    /// <summary>The three roles, weakest first. Each includes the ones before it.</summary>
-    public static readonly IReadOnlyList<string> All = [Viewer, Operator, Admin];
+    /// <summary>The roles, weakest first. Each includes the ones before it.</summary>
+    public static readonly IReadOnlyList<string> All = [Member, Viewer, Operator, Admin];
 
-    /// <summary>True when <paramref name="role"/> is one of the three.</summary>
-    public static bool IsKnown(string? role) => role is Viewer or Operator or Admin;
+    /// <summary>True when <paramref name="role"/> is one of them.</summary>
+    public static bool IsKnown(string? role) => role is Member or Viewer or Operator or Admin;
 
     /// <summary>
-    /// The roles a role implies: admin includes operator, operator includes viewer. Empty for an unknown role.
+    /// The roles a role implies: admin includes operator, operator includes viewer, viewer includes member. Empty for an unknown role.
     /// </summary>
     public static IReadOnlyList<string> Implied(string? role) =>
         role switch
         {
-            Viewer => [Viewer],
-            Operator => [Viewer, Operator],
+            Member => [Member],
+            Viewer => [Member, Viewer],
+            Operator => [Member, Viewer, Operator],
             Admin => All,
             _ => [],
         };
@@ -84,9 +97,10 @@ public static class AuthRoles
     private static int IndexOf(string role) =>
         role switch
         {
-            Viewer => 0,
-            Operator => 1,
-            Admin => 2,
+            Member => 0,
+            Viewer => 1,
+            Operator => 2,
+            Admin => 3,
             _ => -1,
         };
 }
@@ -97,14 +111,8 @@ public static class AuthClaims
     public const string Subject = "sub";
     public const string UserName = "preferred_username";
     public const string Role = "role";
+    /// <summary>The time of the sign-in, in seconds since 1970, as OpenID Connect has it.</summary>
+    public const string SignedInAt = "auth_time";
     public const string Workspace = "fbmcp_workspace";
     public const string WorkspacesClaim = "fbmcp_workspaces";
-}
-
-/// <summary>The authorization policies every module gets from <see cref="AuthServiceCollectionExtensions.AddFbmcpAuth"/>.</summary>
-public static class AuthPolicies
-{
-    public const string Viewer = "viewer";
-    public const string Operator = "operator";
-    public const string Admin = "admin";
 }

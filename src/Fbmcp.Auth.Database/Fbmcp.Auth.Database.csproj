@@ -1,0 +1,20 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Auth.Database</RootNamespace>
+    <Description>Which PostgreSQL account a piece of work uses, for which user, the row rules that hold there, and what is stored encrypted.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Auth.Client/Fbmcp.Auth.Client.csproj" />
+    <ProjectReference Include="../Fbmcp.Auth.Keys/Fbmcp.Auth.Keys.csproj" />
+  </ItemGroup>
+
+</Project>

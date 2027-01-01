@@ -5,8 +5,7 @@
 ## Endpoint
 
 - **Route**: `POST /internal/v1/introspect` (`introspectToken`)
-- **Authentication**: Requires the `X-Fbmcp-Auth-Secret` header matching `Auth:ServiceSecret`, verified in constant time by `InternalSecretFilter` (`CryptographicOperations.FixedTimeEquals`). Missing or invalid secrets return `401 Unauthorized` with ProblemDetails.
-- **CORS**: Not enabled on `/internal/v1/*`.
+- **Authentication**: The certificate of the calling service. `CallerRights.cs` says what each service may ask; anything else is `403`. A service may ask only about tokens for its own audience.
 
 ### Request Body (`IntrospectRequest`)
 
@@ -19,6 +18,8 @@
 
 ### Response Body (`IntrospectResponse`)
 
+`client` is the Keycloak client the token was made for: `fbmcp-a` for a token that was exchanged between services.
+
 Active token (`200 OK`):
 
 ```json
@@ -27,7 +28,9 @@ Active token (`200 OK`):
   "userId": "user-carol",
   "userName": "carol",
   "roles": ["operator"],
-  "workspaces": ["payments", "terminals"]
+  "workspaces": ["payments", "terminals"],
+  "expiresAt": "2026-01-01T12:05:00+00:00",
+  "client": "fbmcp-a"
 }
 ```
 
@@ -39,7 +42,8 @@ Inactive, malformed, expired, wrong-audience, or missing-parameter token (`200 O
   "userId": null,
   "userName": null,
   "roles": null,
-  "workspaces": null
+  "workspaces": null,
+  "expiresAt": null
 }
 ```
 
@@ -50,7 +54,7 @@ If Keycloak OIDC metadata or signing keys cannot be fetched, the endpoint catche
 `KeycloakTokenValidator` (`src/Fbmcp.Auth/KeycloakTokenValidator.cs`) implements `ITokenValidator`:
 
 1. **Input bounds**: Returns `null` (inactive) immediately if `token` or `audience` is empty, or if `token.Length > 16 * 1024` (16 KB).
-2. **OIDC metadata and signing keys**: Uses `ConfigurationManager<OpenIdConnectConfiguration>` backed by the named `keycloak-metadata` `HttpClient` and `HttpDocumentRetriever` (`RequireHttps = Keycloak:RequireHttpsMetadata`, default `true`). Metadata is fetched from `Keycloak:MetadataAddress` if set, or `{Keycloak:Authority}/.well-known/openid-configuration`. Transport or retrieval failures throw `AuthBackendException`.
+2. **OIDC metadata and signing keys**: Uses `ConfigurationManager<OpenIdConnectConfiguration>` backed by the named `keycloak-metadata` `HttpClient` and `HttpDocumentRetriever` (HTTPS only). Metadata is fetched from `Keycloak:MetadataAddress` if set, or `{Keycloak:Authority}/.well-known/openid-configuration`. Transport or retrieval failures throw `AuthBackendException`.
 3. **Token verification**: Validates the JWT with `JsonWebTokenHandler.ValidateTokenAsync` using:
    - `ValidateIssuer = true`, `ValidIssuer = Keycloak:Authority`
    - `ValidateAudience = true`, `ValidAudience = audience` (the audience requested by the calling service)
@@ -59,6 +63,10 @@ If Keycloak OIDC metadata or signing keys cannot be fetched, the endpoint catche
    - `NameClaimType = "preferred_username"`, `RoleClaimType = "role"`
 
 Any validation failure returns `null`, which `Endpoints.Introspect` maps to `IntrospectResponse.Inactive`.
+
+## Whether It Still Counts (`LiveTokens`)
+
+A genuine token can belong to a session that has ended. After the checks above, `KeycloakTokenState` asks Keycloak's own introspection endpoint. The token is inactive when its session has ended or its user is disabled or gone. The roles are those that the token names and the user still has, so a removed role is gone with the next request. Nothing of this is kept in memory.
 
 ## Claim Mapping (`KeycloakTokenValidator.FromJwt`)
 
@@ -83,10 +91,8 @@ For a valid `JsonWebToken`, `FromJwt` constructs an `AuthUser`:
 | --- | --- | --- |
 | `Keycloak:Authority` | `""` (required outside `Testing`) | Expected JWT `iss` claim and default base URL for OIDC metadata. |
 | `Keycloak:MetadataAddress` | `null` | Optional internal OIDC discovery URL (used in Docker when internal URL differs from public `Authority`). |
-| `Keycloak:RequireHttpsMetadata` | `true` | Controls HTTPS requirement in `HttpDocumentRetriever`. |
 | `Keycloak:RolesClient` | `"fbmcp-a"` | Keycloak client key inside `resource_access` from which roles are read. |
-| `Auth:ServiceSecret` | `""` (required) | Shared secret required in `X-Fbmcp-Auth-Secret` for `/internal/v1/*`. |
 
 ## Tests
 
-Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`Internal_calls_need_the_shared_secret`, `Introspect_returns_the_user_and_stays_inactive_for_a_foreign_audience`, `Service_account_token_resolves_client_name_and_workspace_scope`) and `tests/Fbmcp.Auth.Tests/RoleTests.cs` (`Roles_are_read_from_the_roles_client_only`).
+Covered in `tests/Fbmcp.Auth.Tests/ApiTests.cs` (`A_token_says_whose_it_is_until_its_session_ends`, `A_user_who_was_removed_is_refused_at_once`, `Service_account_token_resolves_client_name_and_workspace_scope`) and `tests/Fbmcp.Auth.Tests/RoleTests.cs` (`Roles_are_read_from_the_roles_client_only`).

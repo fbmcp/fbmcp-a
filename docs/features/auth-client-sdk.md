@@ -1,24 +1,45 @@
 # `Fbmcp.Auth.Client` SDK
 
-`Fbmcp.Auth.Client` (`src/Fbmcp.Auth.Client`) is the shared .NET 10 library referenced by authenticated backend services in `fbmcp-suite`. It wires ASP.NET Core authentication and authorization to `fbmcp-a`, caches introspection and token-exchange responses, and attaches exchanged bearer tokens to outbound HTTP clients.
+`Fbmcp.Auth.Client` (`src/Fbmcp.Auth.Client`) is the shared .NET 10 library referenced by authenticated backend services in `fbmcp-suite`. It wires ASP.NET Core authentication and authorization to `fbmcp-a`, ends open answers when access ends, and attaches exchanged bearer tokens to outbound HTTP clients.
 
 ## Registration (`AddFbmcpAuth`)
 
 Services call `builder.Services.AddFbmcpAuth(builder.Configuration, configure?)` (`AuthServiceCollectionExtensions.cs`). This registers:
 
 1. **`AuthOptions`** bound to the `Auth` configuration section (with optional `configure` delegate) and validated on startup (`ValidateOnStart()`):
-   - `Auth:ServiceUrl` — required `Uri` (e.g. `http://fbmcp-a:5120`).
-   - `Auth:ServiceSecret` — required non-empty shared secret (`X-Fbmcp-Auth-Secret`).
+   - `Auth:ServiceUrl` — required `Uri` (e.g. `https://fbmcp-a:5120`).
    - `Auth:Audience` — required non-empty expected audience for this service (e.g. `fbmcp-c`, `fbmcp-crud`, `fbmcp-mcp`).
    - `Auth:Timeout` — `TimeSpan`, default `5` seconds.
-   - `Auth:CacheTtl` — `TimeSpan`, default `60` seconds.
    - `Auth:ChallengeScheme` — optional `string`; when `null`, defaults to `"FbmcpAuth"`. MCP servers set this to their own challenge scheme so `401` responses include RFC 9728 protected resource metadata.
-2. **Core services**: `IMemoryCache`, `IHttpContextAccessor`, typed `HttpClient` for `AuthApiClient` (`BaseAddress = ServiceUrl`, `Timeout = Timeout`), and transient `IAuthTokenService` (`AuthTokenService`).
+2. **Core services**: `IMemoryCache`, `IHttpContextAccessor`, typed `HttpClient` for `AuthApiClient` that shows the service's certificate ([service-identity.md](./service-identity.md)) (`BaseAddress = ServiceUrl`, `Timeout = Timeout`), and transient `IAuthTokenService` (`AuthTokenService`).
 3. **Authentication scheme**: Registers `FbmcpAuthHandler` under scheme `"FbmcpAuth"` as `DefaultAuthenticateScheme`, and `ChallengeScheme ?? "FbmcpAuth"` as `DefaultChallengeScheme`.
-4. **Authorization policies (`AuthPolicies`)**:
-   - `viewer`: requires any of `viewer`, `operator`, `admin`.
-   - `operator`: requires `operator` or `admin`.
-   - `admin`: requires `admin`.
+4. **Permission policies**: one policy per permission in `Permissions.All`, named like the permission, plus `signed-in` (any valid token) and `refused` (nobody).
+
+## Permissions (`Permissions.cs`, `PermissionAuthorization.cs`)
+
+A permission names one thing a user may do. `Permissions.Of(roles, separateUsers)` is the only place that turns roles into permissions. A role that is not known gives none.
+
+| Role | Permissions |
+| --- | --- |
+| `member` | `records.use` |
+| `viewer` with `Access:SeparateUsers=true` | the above, `data.read`, `own.manage`, `records.share`, `assistant.use` |
+| `viewer` | the above, `operations.read`, `users.search` |
+| `operator` | the viewer's (without separate users), `operations.manage`, `support.use` |
+| `admin` | all: also `administration.use`, `workflows.manage`, `agents.manage`, `detection.manage`, `hygiene.manage`, `reports.schedule`, `alerting.manage`, `ai.manage`, `licenses.manage`, `audit.read`, `usage.read`, `users.manage`, `personal.read` |
+
+`member` is for people who made an account only to help with the records of somebody else. Which records, and what they may do with them, is decided by the service that keeps them.
+
+- `group.RequirePermissions(byOperation)` asks for a permission on every call of a route group, by operation id. A call that is not in the map is refused to everyone. A call in the group that allows anonymous callers stops the start.
+- `principal.May(permission, separateUsers)` answers the same question inside an endpoint.
+- `configuration.SeparateUsers()` reads `Access:SeparateUsers`.
+
+### A Recent Sign-In (`RecentSignIn.cs`)
+
+`support.use` lets staff look at records whose owner allowed it. The service that keeps the records checks that.
+
+A change that asks for an admin's permission, for `support.use` or for `records.share` (inviting others to one's own records) also needs a sign-in, with password and second step, of the last 15 minutes. Reading does not. Without it the answer is `403` with `X-Fbmcp-Refused: confirm`, and the portal asks the user to sign in again.
+
+This holds for calls through the gateway and the proxy. Calls of `fbmcp-admin` pass, because it answers on its own computer only and cannot ask for a new sign-in. So does the account of a program, which never signs in and does not come through the portal.
 
 ## Incoming Request Authentication (`FbmcpAuthHandler`)
 
@@ -29,7 +50,9 @@ Services call `builder.Services.AddFbmcpAuth(builder.Configuration, configure?)`
 3. Calls `AuthApiClient.IntrospectAsync(token, Context.RequestAborted)`.
    - On `AuthServiceException`, logs a warning (`"fbmcp-a could not check a token: {Reason}"`) and returns `AuthenticateResult.Fail("the auth service is unavailable")`.
    - On `null` (inactive/invalid token), returns `AuthenticateResult.Fail("unknown, expired or foreign token")`.
-4. Builds a `ClaimsIdentity` (`SchemeName = "FbmcpAuth"`, `NameClaimType = "preferred_username"`, `RoleClaimType = "role"`) with:
+4. Refuses a token that `fbmcp-a` made for services when it arrives through the proxy, and logs an error: someone took it from a service.
+5. Watches the request (`LiveAccess`). While an answer is still being sent, it asks again every 10 seconds, and cuts the answer when the token no longer counts. For calls from the gateway, the gateway does this.
+6. Builds a `ClaimsIdentity` (`SchemeName = "FbmcpAuth"`, `NameClaimType = "preferred_username"`, `RoleClaimType = "role"`) with:
    - `sub` = `user.UserId`
    - `preferred_username` = `user.UserName`
    - `role` = one claim per distinct role in `user.Roles`
@@ -43,12 +66,13 @@ Endpoints can read the resolved identity from `ClaimsPrincipal` via `principal.U
 
 | Method | Target Endpoint | Caching and Fallback Behavior |
 | --- | --- | --- |
-| `IntrospectAsync(token, ct)` | `POST internal/v1/introspect` | Rejects empty tokens or tokens > 16 KB (`null`). Sends `{ token, audience = AuthOptions.Audience }`. Caches active `AuthUser` under `intro:<Audience>:<SHA256(token)>` for `AuthOptions.CacheTtl`. Removes cache entry on `active: false`. If `fbmcp-a` throws `AuthServiceException` while a cached entry exists, returns the cached `AuthUser` as an outage fallback. |
-| `MeAsync(token, ct)` | `GET v1/me` | Sends `Authorization: Bearer <token>` (no shared secret header). Returns `AuthUser` or throws `AuthServiceException` on `401`/`403`, non-2xx, or network failure. |
+| `IntrospectAsync(token, ct)` | `POST internal/v1/introspect` | Rejects empty tokens or tokens > 16 KB (`null`). Sends `{ token, audience = AuthOptions.Audience }`. The answer is never kept, so a sign-out, a removed user or a changed role counts from the next request. Throws `AuthServiceException` when `fbmcp-a` cannot answer. |
+| `MeAsync(token, ct)` | `GET v1/me` | Sends `Authorization: Bearer <token>`. Returns `AuthUser` or throws `AuthServiceException` on `401`/`403`, non-2xx, or network failure. |
 | `ExchangeAsync(subjectToken, audience, ct)` | `POST internal/v1/exchange` | Caches exchanged token under `tx:<audience>:<SHA256(subjectToken)>` for `expiresIn - 30s` (when > 0). |
+| `EndSessionAsync(userId, sessionId, ct)` | `POST internal/v1/sessions/end` | Ends a session of the user. Only the gateway may. |
 | `UserNamesAsync(userIds, ct)` | `POST internal/v1/users` | Short-circuits to `[]` if `userIds` is empty. Returns `AuthUserName` entries for existing users. |
 
-All `/internal/v1/*` requests sent by `AuthApiClient.SendAsync` include the `X-Fbmcp-Auth-Secret` header (`AuthApiClient.SecretHeader`). Transport failures (`HttpRequestException`), request timeouts (`TaskCanceledException` when caller `ct` was not canceled), `401`/`403`, non-2xx status codes, and malformed or empty JSON responses are converted into `AuthServiceException` with sanitized messages that never include tokens or secrets.
+`fbmcp-a` knows the service by its certificate. Transport failures (`HttpRequestException`), request timeouts (`TaskCanceledException` when caller `ct` was not canceled), `401`/`403`, non-2xx status codes, and malformed or empty JSON responses are converted into `AuthServiceException` with sanitized messages that never include tokens or secrets.
 
 ## Outbound Token Exchange (`FbmcpAuthTokenHandler` and `IAuthTokenService`)
 

@@ -22,25 +22,23 @@ internal sealed class KeycloakOptions
     /// <summary>The realm name, used for the admin API when <see cref="AdminUrl"/> is empty.</summary>
     public string Realm { get; set; } = "fbmcp";
 
-    /// <summary>fbmcp-a's own client: it exchanges tokens and reads users and roles with it.</summary>
+    /// <summary>fbmcp-a's own client: it exchanges tokens and reads users and roles with it. Its certificate signs it in.</summary>
     public string ClientId { get; set; } = "fbmcp-a";
-
-    /// <summary>That client's secret.</summary>
-    public string ClientSecret { get; set; } = "";
-
-    public bool RequireHttpsMetadata { get; set; } = true;
-
-    /// <summary>The audiences a token for fbmcp-a's own API may carry (daph's is fbmcp-c).</summary>
-    public List<string> Audiences { get; set; } = [];
 
     /// <summary>The client whose roles are the fbmcp roles.</summary>
     public string RolesClient { get; set; } = AuthRoles.Client;
+
+    /// <summary>The client with which the portal signs users in.</summary>
+    public string PortalClient { get; set; } = "fbmcp-gateway";
 
     /// <summary>The token endpoint, for exchange and the admin service account. Empty: from <see cref="Authority"/>.</summary>
     public string? TokenEndpoint { get; set; }
 
     public Uri ResolvedTokenEndpoint() =>
         new(string.IsNullOrEmpty(TokenEndpoint) ? Authority.TrimEnd('/') + "/protocol/openid-connect/token" : TokenEndpoint);
+
+    /// <summary>Where Keycloak says whether a token still counts. It is next to the token endpoint.</summary>
+    public Uri ResolvedIntrospectionEndpoint() => new(ResolvedTokenEndpoint().AbsoluteUri + "/introspect");
 
     public Uri ResolvedMetadataAddress() =>
         new(string.IsNullOrEmpty(MetadataAddress)

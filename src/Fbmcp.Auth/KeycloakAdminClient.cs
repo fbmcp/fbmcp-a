@@ -2,23 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace Fbmcp.Auth;
 
 /// <summary>The auth backend (Keycloak) could not answer. The message is safe to log, never the token.</summary>
 internal sealed class AuthBackendException(string message) : Exception(message);
-
-/// <summary>Keycloak refused an admin call: the reason is safe to log, never the token.</summary>
-internal sealed class KeycloakAdminException(string message, HttpStatusCode status) : Exception(message)
-{
-    public HttpStatusCode Status { get; } = status;
-}
 
 /// <summary>The user and role calls on Keycloak's admin API.</summary>
 internal interface IKeycloakAdmin
@@ -29,11 +19,17 @@ internal interface IKeycloakAdmin
     /// <summary>The names of the users among <paramref name="ids"/> that exist.</summary>
     Task<IReadOnlyList<AuthUserName>> UserNamesAsync(IReadOnlyCollection<string> ids, CancellationToken ct);
 
+    /// <summary>The email address of a user when they have proved that it is theirs, else null.</summary>
+    Task<string?> VerifiedEmailAsync(string userId, CancellationToken ct);
+
     /// <summary>The fbmcp roles of a user. NotFound: no such user.</summary>
     Task<IReadOnlyList<string>> RolesAsync(string userId, CancellationToken ct);
 
     /// <summary>Replaces a user's fbmcp roles. NotFound: no such user.</summary>
     Task SetRolesAsync(string userId, IReadOnlyCollection<string> roles, CancellationToken ct);
+
+    /// <summary>Ends a session of the user. False: the user has no such session.</summary>
+    Task<bool> EndSessionAsync(string userId, string sessionId, CancellationToken ct);
 
     /// <summary>Keycloak clients with service accounts enabled and their fbmcp roles.</summary>
     Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct);
@@ -41,24 +37,11 @@ internal interface IKeycloakAdmin
 
 /// <summary>
 /// Keycloak's admin API, as fbmcp-a's service account: search users, and read and set the roles of the
-/// <c>fbmcp-a</c> client. The service account signs in with the client credentials grant.
+/// <c>fbmcp-a</c> client.
 /// </summary>
-internal sealed class KeycloakAdminClient : IKeycloakAdmin
+internal sealed class KeycloakAdminClient(KeycloakAdminApi api, IOptions<KeycloakOptions> options) : IKeycloakAdmin
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly HttpClient _http;
-    private readonly KeycloakOptions _options;
-    private readonly IMemoryCache _cache;
     private string? _clientUuid;
-
-    public KeycloakAdminClient(HttpClient http, IOptions<KeycloakOptions> options, IMemoryCache cache)
-    {
-        ArgumentNullException.ThrowIfNull(http);
-        ArgumentNullException.ThrowIfNull(options);
-        _http = http;
-        _options = options.Value;
-        _cache = cache;
-    }
 
     public async Task<IReadOnlyList<AuthUserName>> SearchUsersAsync(string? query, int max, CancellationToken ct)
     {
@@ -67,7 +50,7 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
         {
             url += "&search=" + Uri.EscapeDataString(query.Trim());
         }
-        List<UserRepresentation>? users = await SendAsync<List<UserRepresentation>>(HttpMethod.Get, url, null, ct).ConfigureAwait(false);
+        List<UserRepresentation>? users = await api.SendAsync<List<UserRepresentation>>(HttpMethod.Get, url, null, ct).ConfigureAwait(false);
         return [.. (users ?? []).Where(u => !string.IsNullOrEmpty(u.Id)).Select(u => new AuthUserName(u.Id!, Name(u)))];
     }
 
@@ -76,7 +59,7 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
         List<AuthUserName> found = [];
         foreach (string id in ids.Where(i => !string.IsNullOrEmpty(i)).Take(200))
         {
-            UserRepresentation? user = await TryAsync<UserRepresentation>(HttpMethod.Get, "users/" + Uri.EscapeDataString(id), ct).ConfigureAwait(false);
+            UserRepresentation? user = await api.TryAsync<UserRepresentation>(HttpMethod.Get, "users/" + Uri.EscapeDataString(id), ct).ConfigureAwait(false);
             if (user?.Id is { Length: > 0 } userId)
             {
                 found.Add(new AuthUserName(userId, Name(user)));
@@ -85,10 +68,15 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
         return found;
     }
 
+    public async Task<string?> VerifiedEmailAsync(string userId, CancellationToken ct) =>
+        await api.TryAsync<UserRepresentation>(HttpMethod.Get, "users/" + Uri.EscapeDataString(userId), ct).ConfigureAwait(false) is { EmailVerified: true, Email.Length: > 0 } user
+            ? user.Email
+            : null;
+
     public async Task<IReadOnlyList<string>> RolesAsync(string userId, CancellationToken ct)
     {
         string uuid = await ClientUuidAsync(ct).ConfigureAwait(false);
-        List<RoleRepresentation>? roles = await SendAsync<List<RoleRepresentation>>(
+        List<RoleRepresentation>? roles = await api.SendAsync<List<RoleRepresentation>>(
             HttpMethod.Get, "users/" + Uri.EscapeDataString(userId) + "/role-mappings/clients/" + uuid, null, ct).ConfigureAwait(false);
         return AuthRoles.All.Where(r => (roles ?? []).Any(x => string.Equals(x.Name, r, StringComparison.Ordinal))).ToList();
     }
@@ -104,9 +92,9 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
             }
         }
         string uuid = await ClientUuidAsync(ct).ConfigureAwait(false);
-        List<RoleRepresentation> available = await SendAsync<List<RoleRepresentation>>(
+        List<RoleRepresentation> available = await api.SendAsync<List<RoleRepresentation>>(
             HttpMethod.Get, "clients/" + uuid + "/roles", null, ct).ConfigureAwait(false) ?? [];
-        List<RoleRepresentation> current = await SendAsync<List<RoleRepresentation>>(
+        List<RoleRepresentation> current = await api.SendAsync<List<RoleRepresentation>>(
             HttpMethod.Get, "users/" + Uri.EscapeDataString(userId) + "/role-mappings/clients/" + uuid, null, ct).ConfigureAwait(false) ?? [];
 
         List<RoleRepresentation> add = [.. roles.Select(r => available.FirstOrDefault(x => string.Equals(x.Name, r, StringComparison.Ordinal)))
@@ -116,22 +104,34 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
         string path = "users/" + Uri.EscapeDataString(userId) + "/role-mappings/clients/" + uuid;
         if (add.Count > 0)
         {
-            await SendAsync<object>(HttpMethod.Post, path, add, ct).ConfigureAwait(false);
+            await api.SendAsync<object>(HttpMethod.Post, path, add, ct).ConfigureAwait(false);
         }
         if (remove.Count > 0)
         {
-            await SendAsync<object>(HttpMethod.Delete, path, remove, ct).ConfigureAwait(false);
+            await api.SendAsync<object>(HttpMethod.Delete, path, remove, ct).ConfigureAwait(false);
         }
+    }
+
+    public async Task<bool> EndSessionAsync(string userId, string sessionId, CancellationToken ct)
+    {
+        List<SessionRepresentation>? sessions = await api.TryAsync<List<SessionRepresentation>>(
+            HttpMethod.Get, "users/" + Uri.EscapeDataString(userId) + "/sessions", ct).ConfigureAwait(false);
+        if (sessions?.Any(s => string.Equals(s.Id, sessionId, StringComparison.Ordinal)) != true)
+        {
+            return false;
+        }
+        await api.TryAsync<object>(HttpMethod.Delete, "sessions/" + Uri.EscapeDataString(sessionId), ct).ConfigureAwait(false);
+        return true;
     }
 
     public async Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct)
     {
-        List<ClientRepresentation>? clients = await SendAsync<List<ClientRepresentation>>(
+        List<ClientRepresentation>? clients = await api.SendAsync<List<ClientRepresentation>>(
             HttpMethod.Get, "clients?max=200", null, ct).ConfigureAwait(false);
         List<ServiceAccountDto> result = [];
         foreach (ClientRepresentation client in (clients ?? []).Where(c => c.ServiceAccountsEnabled && !string.IsNullOrEmpty(c.Id) && !string.IsNullOrEmpty(c.ClientId)))
         {
-            UserRepresentation? saUser = await TryAsync<UserRepresentation>(
+            UserRepresentation? saUser = await api.TryAsync<UserRepresentation>(
                 HttpMethod.Get, "clients/" + Uri.EscapeDataString(client.Id!) + "/service-account-user", ct).ConfigureAwait(false);
             IReadOnlyList<string> roles = saUser?.Id is { Length: > 0 } uid
                 ? await RolesAsync(uid, ct).ConfigureAwait(false)
@@ -149,85 +149,23 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
             return known;
         }
         // Two first calls can both fetch it; they find the same id, so no lock is needed.
-        List<ClientRepresentation>? clients = await SendAsync<List<ClientRepresentation>>(
-            HttpMethod.Get, "clients?clientId=" + Uri.EscapeDataString(_options.RolesClient), null, ct).ConfigureAwait(false);
+        List<ClientRepresentation>? clients = await api.SendAsync<List<ClientRepresentation>>(
+            HttpMethod.Get, "clients?clientId=" + Uri.EscapeDataString(options.Value.RolesClient), null, ct).ConfigureAwait(false);
         _clientUuid = clients?.FirstOrDefault(c => c.Id is { Length: > 0 })?.Id
-            ?? throw new KeycloakAdminException($"The client {_options.RolesClient} is missing from the realm.", HttpStatusCode.FailedDependency);
+            ?? throw new KeycloakAdminException($"The client {options.Value.RolesClient} is missing from the realm.", HttpStatusCode.FailedDependency);
         return _clientUuid;
     }
 
     private static string Name(UserRepresentation user) =>
         user.Username is { Length: > 0 } name ? name : user.Id ?? "unknown";
 
-    private async Task<T?> TryAsync<T>(HttpMethod method, string path, CancellationToken ct)
-    {
-        try
-        {
-            return await SendAsync<T>(method, path, null, ct).ConfigureAwait(false);
-        }
-        catch (KeycloakAdminException e) when (e.Status == HttpStatusCode.NotFound)
-        {
-            return default;
-        }
-    }
-
-    private async Task<T?> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
-    {
-        using var attempt = new HttpRequestMessage(method, path);
-        attempt.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await ServiceTokenAsync(ct).ConfigureAwait(false));
-        if (body is not null)
-        {
-            attempt.Content = JsonContent.Create(body, options: Json);
-        }
-        using HttpResponseMessage response = await _http.SendAsync(attempt, ct).ConfigureAwait(false);
-        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new KeycloakAdminException($"Keycloak's admin API answered {(int)response.StatusCode} for {method} {path}.", response.StatusCode);
-        }
-        if (typeof(T) == typeof(object) || string.IsNullOrWhiteSpace(text))
-        {
-            return default;
-        }
-        return JsonSerializer.Deserialize<T>(text, Json);
-    }
-
-    /// <summary>A service-account token for the admin API, kept until shortly before it expires.</summary>
-    private async Task<string> ServiceTokenAsync(CancellationToken ct)
-    {
-        const string key = "kc:service-token";
-        if (_cache.TryGetValue(key, out string? cached) && cached is not null)
-        {
-            return cached;
-        }
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "client_credentials",
-            ["client_id"] = _options.ClientId,
-            ["client_secret"] = _options.ClientSecret,
-        });
-        using HttpResponseMessage response = await _http.PostAsync(_options.ResolvedTokenEndpoint(), content, ct).ConfigureAwait(false);
-        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new KeycloakAdminException($"Keycloak refused the service account of {_options.ClientId} ({(int)response.StatusCode}).", response.StatusCode);
-        }
-        TokenResponse? token = JsonSerializer.Deserialize<TokenResponse>(body, Json);
-        if (token?.AccessToken is not { Length: > 0 } accessToken)
-        {
-            throw new KeycloakAdminException("Keycloak answered the service-account sign-in without an access token.", HttpStatusCode.BadGateway);
-        }
-        TimeSpan life = TimeSpan.FromSeconds(Math.Max(token.ExpiresIn, 0)) - TimeSpan.FromSeconds(30);
-        if (life > TimeSpan.Zero)
-        {
-            _cache.Set(key, accessToken, life);
-        }
-        return accessToken;
-    }
-
     private sealed record UserRepresentation(
         [property: JsonPropertyName("id")] string? Id,
-        [property: JsonPropertyName("username")] string? Username);
+        [property: JsonPropertyName("username")] string? Username,
+        [property: JsonPropertyName("email")] string? Email = null,
+        [property: JsonPropertyName("emailVerified")] bool EmailVerified = false);
+
+    private sealed record SessionRepresentation([property: JsonPropertyName("id")] string? Id);
 
     private sealed record ClientRepresentation(
         [property: JsonPropertyName("id")] string? Id,
@@ -239,8 +177,4 @@ internal sealed class KeycloakAdminClient : IKeycloakAdmin
     private sealed record RoleRepresentation(
         [property: JsonPropertyName("id")] string? Id,
         [property: JsonPropertyName("name")] string? Name);
-
-    private sealed record TokenResponse(
-        [property: JsonPropertyName("access_token")] string? AccessToken,
-        [property: JsonPropertyName("expires_in")] int ExpiresIn);
 }

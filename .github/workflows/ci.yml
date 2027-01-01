@@ -14,6 +14,13 @@ on:
         description: The release version (X.Y.Z), used in the package names.
         required: true
         type: string
+    secrets:
+      FBMCP_REPOS_TOKEN:
+        required: false
+      INTEGRITY_KEY_ID:
+        required: false
+      INTEGRITY_SIGNING_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -22,27 +29,56 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: scripts/lint.sh
 
+  security:
+    uses: ./.github/workflows/security.yml
+
   services:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
+      # The tests use the real key service. The newest one: fbmcp-docker is released after this repository.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: fbmcp/fbmcp-docker
+          ref: main
+          path: fbmcp-docker
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - name: Start the key service for the tests
+        shell: bash
+        run: |
+          fbmcp-docker/scripts/test-key-service.sh start | sed 's/^export //' >> "$GITHUB_ENV"
       - name: Test
         run: dotnet test fbmcp-a.slnx -c Release
+        env:
+          FBMCP_GATEWAY_TEST_POSTGRES: Host=localhost;Username=postgres;Password=postgres
       - name: Build IlHardenTool
         run: dotnet build tools/IlHardenTool/IlHardenTool.csproj -c Release
       - name: Publish
@@ -56,16 +92,20 @@ jobs:
           INT_KID="$(node -e "console.log(JSON.parse(process.argv[1]).kid)" "$KEY_JSON")"
           INT_PUB="$(node -e "console.log(JSON.parse(process.argv[1]).publicKeyHex)" "$KEY_JSON")"
           for platform in linux-x64 linux-arm64; do
-            name="fbmcp-a-$VERSION-$platform"
-            dotnet publish src/Fbmcp.Auth -c Release -r "$platform" --self-contained -p:Version="$VERSION" \
-              -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$INT_KID" -p:FbmcpIntegrityPublicKeyHex="$INT_PUB" \
-              -o "out/$name"
-            cp LICENSE docs/api/auth.openapi.json "out/$name/"
-            node scripts/harden.mjs --dir "out/$name" --product fbmcp-a --assembly Fbmcp.Auth.dll --version "$VERSION"
-            node scripts/verify-dist.mjs --dir "out/$name" --product fbmcp-a
-            tar -C out -czf "dist/$name.tar.gz" "$name"
+            for program in fbmcp-a:Fbmcp.Auth fbmcp-gateway:Fbmcp.Gateway fbmcp-accounts:Fbmcp.Accounts; do
+              product="${program%%:*}" project="${program##*:}"
+              name="$product-$VERSION-$platform"
+              dotnet publish "src/$project" -c Release -r "$platform" --self-contained -p:Version="$VERSION" \
+                -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$INT_KID" -p:FbmcpIntegrityPublicKeyHex="$INT_PUB" \
+                -o "out/$name"
+              cp LICENSE "out/$name/"
+              [ "$product" != fbmcp-a ] || cp docs/api/auth.openapi.json "out/$name/"
+              node scripts/harden.mjs --dir "out/$name" --product "$product" --assembly "$project.dll" --version "$VERSION"
+              node scripts/verify-dist.mjs --dir "out/$name" --product "$product"
+              tar -C out -czf "dist/$name.tar.gz" "$name"
+            done
           done
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: dist-all
           path: dist/*

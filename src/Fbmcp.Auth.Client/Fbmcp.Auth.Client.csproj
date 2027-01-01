@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Auth.Identity/Fbmcp.Auth.Identity.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Fbmcp.Auth.Tests" />
     <InternalsVisibleTo Include="Fbmcp.Api.IntegrationTests" />
     <InternalsVisibleTo Include="Fbmcp.Api.Tests" />

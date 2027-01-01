@@ -10,9 +10,10 @@ public class RoleTests
     [Fact]
     public void Each_role_includes_the_weaker_ones()
     {
-        Assert.Equal(["viewer"], AuthRoles.Implied(AuthRoles.Viewer));
-        Assert.Equal(["viewer", "operator"], AuthRoles.Implied(AuthRoles.Operator));
-        Assert.Equal(["viewer", "operator", "admin"], AuthRoles.Implied(AuthRoles.Admin));
+        Assert.Equal(["member"], AuthRoles.Implied(AuthRoles.Member));
+        Assert.Equal(["member", "viewer"], AuthRoles.Implied(AuthRoles.Viewer));
+        Assert.Equal(["member", "viewer", "operator"], AuthRoles.Implied(AuthRoles.Operator));
+        Assert.Equal(["member", "viewer", "operator", "admin"], AuthRoles.Implied(AuthRoles.Admin));
         Assert.Empty(AuthRoles.Implied("superuser"));
     }
 
@@ -20,6 +21,7 @@ public class RoleTests
     public void The_strongest_and_the_weakest_role_name_the_same_access()
     {
         Assert.Equal(AuthRoles.Admin, AuthRoles.Strongest(["viewer", "admin"]));
+        Assert.Equal(AuthRoles.Viewer, AuthRoles.Strongest(["viewer", "member"]));
         Assert.Equal(AuthRoles.Operator, AuthRoles.Strongest(["viewer", "operator"]));
         Assert.Null(AuthRoles.Strongest(["nobody"]));
         Assert.Equal(AuthRoles.Operator, AuthRoles.Weakest(["viewer", "operator"]));

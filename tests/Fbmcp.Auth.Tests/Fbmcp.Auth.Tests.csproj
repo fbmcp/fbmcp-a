@@ -14,9 +14,13 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Fbmcp.Auth/Fbmcp.Auth.csproj" />
+    <ProjectReference Include="../../src/Fbmcp.Auth.Keys/Fbmcp.Auth.Keys.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../Shared/TestCaller.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/TestKeys.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/KeyServiceLine.cs" LinkBase="Shared" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../docs/api/**" CopyToOutputDirectory="PreserveNewest" LinkBase="docs/api" />

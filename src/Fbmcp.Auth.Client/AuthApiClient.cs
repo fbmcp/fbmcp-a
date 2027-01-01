@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace Fbmcp.Auth;
 
-/// <summary>fbmcp-a could not be asked: it is unreachable, refused the secret, or sent something else.</summary>
+/// <summary>fbmcp-a could not be asked: it is unreachable, refused this service, or sent something else.</summary>
 public sealed class AuthServiceException(string message) : Exception(message);
 
 /// <summary>A user id and name, as the share dialog shows them.</summary>
@@ -18,20 +18,17 @@ public sealed record AuthUserName(string UserId, string UserName);
 
 /// <summary>
 /// The module's one way to fbmcp-a: it checks a token, exchanges it for another audience, and looks up user names.
-/// Answers are cached per token, so most requests never leave the process.
 /// </summary>
 public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOptions> options)
 {
-    /// <summary>The header that carries <see cref="AuthOptions.ServiceSecret"/>.</summary>
-    public const string SecretHeader = "X-Fbmcp-Auth-Secret";
-
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly AuthOptions _options = options.Value;
 
     /// <summary>
-    /// The user a live token belongs to, or null when the token is unknown, expired or for another audience.
-    /// Throws <see cref="AuthServiceException"/> when fbmcp-a cannot answer; a token cached earlier is used then.
+    /// The user a live token belongs to, or null when the token is unknown, expired, for another audience, or when its user
+    /// signed out or was removed. The answer is never remembered, so what an admin changes counts from the next request on.
+    /// Throws <see cref="AuthServiceException"/> when fbmcp-a cannot answer.
     /// </summary>
     public virtual async Task<AuthUser?> IntrospectAsync(string token, CancellationToken ct)
     {
@@ -39,30 +36,18 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         {
             return null;
         }
-        string key = "intro:" + _options.Audience + ":" + Hash(token);
-        bool cached = cache.TryGetValue(key, out AuthUser? user);
-        try
+        Introspection answer = await SendAsync<Introspection>(
+            HttpMethod.Post, "internal/v1/introspect", new { token, audience = _options.Audience }, ct);
+        if (!answer.Active)
         {
-            Introspection answer = await SendAsync<Introspection>(
-                HttpMethod.Post, "internal/v1/introspect", new { token, audience = _options.Audience }, ct);
-            if (!answer.Active)
-            {
-                cache.Remove(key);
-                return null;
-            }
-            AuthUser found = new(
-                answer.UserId ?? "",
-                answer.UserName ?? answer.UserId ?? "",
-                answer.Roles ?? [],
-                answer.Workspaces is { Count: > 0 } ws ? ws : null);
-            cache.Set(key, found, _options.CacheTtl);
-            return found;
+            return null;
         }
-        catch (AuthServiceException) when (cached)
-        {
-            // fbmcp-a is down: a token it checked a moment ago stays good for as long as this process remembers it.
-            return user;
-        }
+        return new AuthUser(
+            answer.UserId ?? "",
+            answer.UserName ?? answer.UserId ?? "",
+            answer.Roles ?? [],
+            answer.Workspaces is { Count: > 0 } ws ? ws : null)
+        { ExpiresAt = answer.ExpiresAt, Client = answer.Client, SignedInAt = answer.SignedInAt };
     }
 
     /// <summary>
@@ -109,7 +94,10 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         }
     }
 
-    /// <summary>A token for <paramref name="audience"/> for the same user. Cached until shortly before it expires.</summary>
+    /// <summary>
+    /// A token for <paramref name="audience"/> for the same user. Kept until shortly before it expires: whoever gets it asks
+    /// whether it still counts.
+    /// </summary>
     public virtual async Task<string> ExchangeAsync(string subjectToken, string audience, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(subjectToken);
@@ -146,6 +134,25 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         return [.. (answer.Users ?? []).Where(u => !string.IsNullOrEmpty(u.UserId)).Select(u => new AuthUserName(u.UserId!, u.UserName ?? u.UserId!))];
     }
 
+    /// <summary>
+    /// The email address that the token's user has proved to be theirs, or null. Only the service that handles invitations may
+    /// ask, and only for the user whose request it is working on.
+    /// </summary>
+    public virtual async Task<string?> OwnEmailAsync(string token, CancellationToken ct) =>
+        (await SendAsync<OwnEmail>(HttpMethod.Post, "internal/v1/own/email", new { token }, ct)).Email;
+
+    /// <summary>
+    /// Makes the token's user a viewer when they were only invited before. Their present token does not know of it: the
+    /// session needs a new one.
+    /// </summary>
+    public virtual async Task BecomeOwnerAsync(string token, CancellationToken ct) =>
+        _ = await SendAsync<OwnRoles>(HttpMethod.Post, "internal/v1/own/become-owner", new { token }, ct);
+
+    /// <summary>Ends one of the user's sessions everywhere. Only the gateway may ask for it.</summary>
+    /// <returns>False when the user has no such session, or has it no more.</returns>
+    public virtual async Task<bool> EndSessionAsync(string userId, string sessionId, CancellationToken ct) =>
+        (await SendAsync<Ended>(HttpMethod.Post, "internal/v1/sessions/end", new { userId, sessionId }, ct)).Found;
+
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object body, CancellationToken ct)
     {
         if (_options.ServiceUrl is null)
@@ -153,7 +160,6 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
             throw new AuthServiceException("Auth:ServiceUrl is not set: no fbmcp-a to ask.");
         }
         using var request = new HttpRequestMessage(method, path);
-        request.Headers.TryAddWithoutValidation(SecretHeader, _options.ServiceSecret);
         request.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
         HttpResponseMessage response;
         try
@@ -173,7 +179,7 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
             string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                throw new AuthServiceException("fbmcp-a refused the shared secret (Auth:ServiceSecret).");
+                throw new AuthServiceException("fbmcp-a refused: this service may not ask that.");
             }
             if (!response.IsSuccessStatusCode)
             {
@@ -198,7 +204,10 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         [property: JsonPropertyName("userId")] string? UserId,
         [property: JsonPropertyName("userName")] string? UserName,
         [property: JsonPropertyName("roles")] List<string>? Roles,
-        [property: JsonPropertyName("workspaces")] List<string>? Workspaces = null);
+        [property: JsonPropertyName("workspaces")] List<string>? Workspaces = null,
+        [property: JsonPropertyName("expiresAt")] DateTimeOffset? ExpiresAt = null,
+        [property: JsonPropertyName("client")] string? Client = null,
+        [property: JsonPropertyName("signedInAt")] DateTimeOffset? SignedInAt = null);
 
     private sealed record Exchange(
         [property: JsonPropertyName("accessToken")] string? AccessToken,
@@ -209,6 +218,12 @@ public class AuthApiClient(HttpClient http, IMemoryCache cache, IOptions<AuthOpt
         [property: JsonPropertyName("userName")] string? UserName,
         [property: JsonPropertyName("roles")] List<string>? Roles,
         [property: JsonPropertyName("workspaces")] List<string>? Workspaces = null);
+
+    private sealed record OwnEmail([property: JsonPropertyName("email")] string? Email);
+
+    private sealed record OwnRoles([property: JsonPropertyName("roles")] List<string>? Roles);
+
+    private sealed record Ended([property: JsonPropertyName("found")] bool Found);
 
     private sealed record Names([property: JsonPropertyName("users")] List<NameEntry>? Users);
 

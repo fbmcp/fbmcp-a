@@ -7,13 +7,12 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Fbmcp.Auth;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Fbmcp.Auth.Identity;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Fbmcp.Auth.Tests;
@@ -22,7 +21,6 @@ namespace Fbmcp.Auth.Tests;
 public static class TestAuth
 {
     public const string Issuer = "https://keycloak.test/realms/fbmcp";
-    public const string Secret = "fbmcp-a-tests-shared-secret";
     public const string RolesClient = "fbmcp-a";
 
     public static readonly SymmetricSecurityKey Key = new(Encoding.UTF8.GetBytes("fbmcp-a-integration-tests-signing-key-0123456789"));
@@ -33,7 +31,8 @@ public static class TestAuth
         string audience,
         string? rolesClient = RolesClient,
         string? clientId = null,
-        string[]? workspaces = null)
+        string[]? workspaces = null,
+        DateTimeOffset? signedInAt = null)
     {
         var claims = new Dictionary<string, object>
         {
@@ -42,6 +41,10 @@ public static class TestAuth
                 [rolesClient ?? RolesClient] = new { roles },
             }),
         };
+        if (signedInAt is { } at)
+        {
+            claims[AuthClaims.SignedInAt] = at.ToUnixTimeSeconds();
+        }
         if (workspaces is { Length: > 0 })
         {
             claims[AuthClaims.WorkspacesClaim] = JsonSerializer.SerializeToElement(workspaces);
@@ -99,6 +102,7 @@ internal sealed class FakeAdmin : IKeycloakAdmin
         ["user-bob"] = "bob",
         ["user-carol"] = "carol",
         ["user-dave"] = "dave",
+        ["user-erin"] = "erin",
     };
 
     private readonly ConcurrentDictionary<string, HashSet<string>> _roles = new(StringComparer.Ordinal)
@@ -121,6 +125,8 @@ internal sealed class FakeAdmin : IKeycloakAdmin
             .Distinct(StringComparer.Ordinal)
             .Select(id => new AuthUserName(id, _names[id]))]);
 
+    public Task<string?> VerifiedEmailAsync(string userId, CancellationToken ct) => Task.FromResult(userId == "user-bob" ? "bob@mail.test" : null);
+
     public Task<IReadOnlyList<string>> RolesAsync(string userId, CancellationToken ct)
     {
         if (!_names.ContainsKey(userId))
@@ -140,11 +146,35 @@ internal sealed class FakeAdmin : IKeycloakAdmin
         return Task.CompletedTask;
     }
 
+    public Task<bool> EndSessionAsync(string userId, string sessionId, CancellationToken ct) =>
+        Task.FromResult((userId, sessionId) == ("user-alice", "session-1"));
+
     public Task<IReadOnlyList<ServiceAccountDto>> ListServiceAccountsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ServiceAccountDto>>(
         [
             new ServiceAccountDto("fbmcp-headless", "Headless monitoring client", true, "sa-headless", [AuthRoles.Operator]),
         ]);
+}
+
+/// <summary>What Keycloak says about tokens: they count, unless a test says otherwise.</summary>
+internal sealed class FakeState : ITokenState
+{
+    public ConcurrentDictionary<string, TokenState?> Changed { get; } = new(StringComparer.Ordinal);
+
+    public Task<TokenState?> ReadAsync(string token, CancellationToken ct) =>
+        Task.FromResult(Changed.TryGetValue(token, out TokenState? now) ? now : new TokenState(AuthRoles.All));
+}
+
+internal sealed class FakeKeycloakAccounts : IKeycloakAccounts
+{
+    public Task<AccountDto?> FindAsync(string email, CancellationToken ct) => Task.FromResult(email == "ann@mail.test" ? new AccountDto("ann", email, true, true, false, false) : null);
+    public Task<AccountDto?> ReadAsync(string userId, CancellationToken ct) => FindAsync(userId + "@mail.test", ct);
+    public Task<string> CreateAsync(string email, bool passkey, bool invited, CancellationToken ct) => Task.FromResult(passkey ? "with-passkey" : "with-app");
+    public Task<bool> RemoveUnfinishedAsync(string userId, CancellationToken ct) => Task.FromResult(false);
+    public Task<bool> CloseAsync(string userId, CancellationToken ct) => Task.FromResult(true);
+    public Task<bool> RemoveClosedAsync(string userId, CancellationToken ct) => Task.FromResult(true);
+    public Task<bool> ResetFactorAsync(string userId, CancellationToken ct) => Task.FromResult(true);
+    public Task<IReadOnlyList<AccountEventDto>> EventsAsync(string userId, int skip, CancellationToken ct) => Task.FromResult<IReadOnlyList<AccountEventDto>>([]);
 }
 
 internal sealed class FakeExchanger : ITokenExchanger
@@ -156,13 +186,12 @@ internal sealed class FakeExchanger : ITokenExchanger
 /// <summary>fbmcp-a on its own: no Keycloak and no network.</summary>
 public class ApiFactory : WebApplicationFactory<Program>
 {
+    internal FakeState State { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("Keycloak:Authority", TestAuth.Issuer);
-        builder.UseSetting("Keycloak:RequireHttpsMetadata", "false");
-        builder.UseSetting("Auth:ServiceSecret", TestAuth.Secret);
-        builder.UseSetting("Cors:Origins:0", "https://portal.example");
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<ITokenValidator>();
@@ -171,31 +200,28 @@ public class ApiFactory : WebApplicationFactory<Program>
             s.AddSingleton<IKeycloakAdmin, FakeAdmin>();
             s.RemoveAll<ITokenExchanger>();
             s.AddSingleton<ITokenExchanger, FakeExchanger>();
-            s.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
-            {
-                o.Authority = null;
-                o.Configuration = new OpenIdConnectConfiguration { Issuer = TestAuth.Issuer };
-                o.TokenValidationParameters.ValidIssuer = TestAuth.Issuer;
-                o.TokenValidationParameters.IssuerSigningKey = TestAuth.Key;
-                o.TokenValidationParameters.ValidAudiences = ["fbmcp-c", "fbmcp-assist", "fbmcp-a", "fbmcp-mcp", "fbmcp-admin"];
-            });
+            s.RemoveAll<IKeycloakAccounts>();
+            s.AddSingleton<IKeycloakAccounts, FakeKeycloakAccounts>();
+            s.AddSingleton(State);
+            s.AddSingleton<ITokenState>(State);
+            s.AddTestCaller(ServiceNames.Gateway);
         });
     }
 
-    /// <summary>A client with a portal token (audience fbmcp-c, like daph's) carrying these roles.</summary>
+    /// <summary>The gateway, with the token of a signed-in user who has these roles.</summary>
     public HttpClient PortalClient(params string[] roles) => ClientFor("alice", roles);
 
     public HttpClient ClientFor(string user, params string[] roles)
     {
         HttpClient c = CreateClient();
-        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuth.Token(user, roles, "fbmcp-c"));
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuth.Token(user, roles, "fbmcp-a", signedInAt: DateTimeOffset.UtcNow));
         return c;
     }
 
-    public HttpClient InternalClient()
+    public HttpClient Service(string name)
     {
         HttpClient c = CreateClient();
-        c.DefaultRequestHeaders.Add(AuthApiClient.SecretHeader, TestAuth.Secret);
+        c.DefaultRequestHeaders.Add(TestCaller.Header, name);
         return c;
     }
 }

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Fbmcp.Auth.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -44,11 +46,27 @@ internal sealed partial class FbmcpAuthHandler(
         {
             return AuthenticateResult.Fail("unknown, expired or foreign token");
         }
+        string? caller = Context.ServiceCaller();
+        if (caller == ServiceNames.Proxy && user.Client == AuthRoles.Client)
+        {
+            // Made for the services among themselves. From outside, only someone who took it can send it.
+            StolenToken(Logger, user.UserId);
+            return AuthenticateResult.Fail("a token of the services came from outside");
+        }
+        if (caller != ServiceNames.Gateway)
+        {
+            // The gateway does this itself, and can go on longer than one token lasts.
+            LiveAccess.Watch(Context, user.ExpiresAt, async ct => await client.IntrospectAsync(token, ct) is not null);
+        }
         List<Claim> claims =
         [
             new(AuthClaims.Subject, user.UserId),
             new(AuthClaims.UserName, user.UserName),
         ];
+        if (user.SignedInAt is { } at)
+        {
+            claims.Add(new Claim(AuthClaims.SignedInAt, at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+        }
         foreach (string role in user.Roles.Distinct(StringComparer.Ordinal))
         {
             claims.Add(new Claim(AuthClaims.Role, role));
@@ -67,6 +85,8 @@ internal sealed partial class FbmcpAuthHandler(
     [LoggerMessage(Level = LogLevel.Warning, Message = "fbmcp-a could not check a token: {Reason}")]
     private static partial void Unavailable(ILogger logger, string reason);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Refused a token of user {UserId} that is only for use between services. It came from outside: it was taken from one of them.")]
+    private static partial void StolenToken(ILogger logger, string userId);
 }
 
 /// <summary>The bearer token of a request, when a module needs to pass it on.</summary>
